@@ -99,6 +99,7 @@ export function isAuthInitialized(): {
   initialized: boolean;
   envAdminConfigured: boolean;
   totalUsers: number;
+  defaultUsername: string;
 } {
   const envAdmin = getEnvAdmin();
   const hasStoredAdmin = Array.from(users.values()).some((u) => u.role === 'admin' && u.aktif);
@@ -106,6 +107,7 @@ export function isAuthInitialized(): {
     initialized: Boolean(envAdmin) || hasStoredAdmin,
     envAdminConfigured: Boolean(envAdmin),
     totalUsers: users.size + (envAdmin ? 1 : 0),
+    defaultUsername: 'admin',
   };
 }
 
@@ -467,4 +469,36 @@ export function deleteManagedUser(userId: string, actorId: string): void {
   for (const [jti, sess] of activeSessions.entries()) {
     if (sess.userId === userId) activeSessions.delete(jti);
   }
+}
+
+export function changeOwnPassword(
+  userId: string,
+  currentPassword: string,
+  newPassword: string
+): void {
+  if (userId === 'env-admin') {
+    throw new Error(
+      'Password Administrator bawaan server (ADMIN_PASSWORD) hanya dapat diubah melalui Settings → Secrets.'
+    );
+  }
+  const existing = users.get(userId);
+  if (!existing || !existing.aktif) {
+    throw new Error('Akun pengguna tidak ditemukan.');
+  }
+  if (!currentPassword) {
+    throw new Error('Password saat ini wajib diisi.');
+  }
+  if (!verifyPassword(currentPassword, existing.passwordSalt, existing.passwordHash)) {
+    throw new Error('Password saat ini tidak sesuai.');
+  }
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error('Password baru minimal 6 karakter.');
+  }
+  if (currentPassword === newPassword) {
+    throw new Error('Password baru harus berbeda dari password saat ini.');
+  }
+  const { salt, hash } = hashPassword(newPassword);
+  existing.passwordSalt = salt;
+  existing.passwordHash = hash;
+  users.set(userId, existing);
 }

@@ -394,6 +394,7 @@ function dispatchAction_(body) {
 
   if (action === 'getAll') return buildAllData_(ss, session);
   if (action === 'saveGrade') return saveGrade_(ss, body, session);
+  if (action === 'changePassword') return changePassword_(ss, body, session);
 
   // Aksi khusus Administrator
   if (session.role !== 'admin') {
@@ -591,6 +592,28 @@ function resetUserPassword_(ss, body) {
   if (rowIdx === -1) return { ok: false, error: 'Akun tidak ditemukan.' };
   var salt = generateSalt_();
   sh.getRange(rowIdx, 6, 1, 2).setValues([[salt, hashPassword_(newPass, salt)]]);
+  SpreadsheetApp.flush();
+  return { ok: true, message: 'Password berhasil diperbarui.' };
+}
+
+function changePassword_(ss, body, session) {
+  var currentPass = String(body.currentPassword || '');
+  var newPass = String(body.newPassword || '');
+  if (!currentPass) return { ok: false, error: 'Password saat ini wajib diisi.' };
+  if (newPass.length < 6) return { ok: false, error: 'Password baru minimal 6 karakter.' };
+  if (currentPass === newPass) return { ok: false, error: 'Password baru harus berbeda dari password saat ini.' };
+
+  var sh = ss.getSheetByName(CONFIG.SHEET_PENGGUNA);
+  var rowIdx = findRowByCol1_(sh, session.username);
+  if (rowIdx === -1) return { ok: false, error: 'Akun tidak ditemukan.' };
+  var vals = sh.getRange(rowIdx, 6, 1, 2).getValues()[0];
+  var oldSalt = String(vals[0] || '');
+  var oldHash = String(vals[1] || '');
+  if (hashPassword_(currentPass, oldSalt) !== oldHash) {
+    return { ok: false, error: 'Password saat ini tidak sesuai.' };
+  }
+  var newSalt = generateSalt_();
+  sh.getRange(rowIdx, 6, 1, 2).setValues([[newSalt, hashPassword_(newPass, newSalt)]]);
   SpreadsheetApp.flush();
   return { ok: true, message: 'Password berhasil diperbarui.' };
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -82,8 +82,10 @@ export function LoginScreen({
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
   const gasScriptCode = useMemo(
     () => (showScriptModal ? generateAppsScriptCode(config, subjects) : ''),
@@ -116,6 +118,23 @@ export function LoginScreen({
       : gasInitialized === false
         ? 'setup'
         : mode;
+
+  useEffect(() => {
+    if (effectiveMode === 'setup') {
+      setUsername((prev) => prev || 'admin');
+      setNama((prev) => prev || 'Administrator Sekolah');
+    }
+  }, [effectiveMode]);
+
+  const handleUseDefaultUsername = () => {
+    setUsername('admin');
+    setError(null);
+    passwordInputRef.current?.focus();
+  };
+
+  const handlePasswordKeyEvent = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    setCapsLockOn(e.getModifierState('CapsLock'));
+  };
 
   const handleCopyScript = async () => {
     try {
@@ -283,26 +302,29 @@ export function LoginScreen({
           </div>
 
           {effectiveMode === 'setup' ? (
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-800">
                 <ShieldCheck className="w-4 h-4" />
-                Pengaturan Awal Administrator
+                Login Default Administrator
               </div>
               <h2 className="text-base font-semibold text-slate-900">
-                Buat Akun Admin Pertama
+                Aktifkan Akun Default & Password
               </h2>
               <p className="text-xs text-slate-500 leading-relaxed">
-                Akun ini memiliki akses penuh untuk mengelola struktur Google Sheet, Apps Script,
-                serta menambahkan akun <strong>Guru</strong>.
+                Akun default <code className="font-mono font-semibold text-slate-700">admin</code>{' '}
+                siap digunakan. Tentukan password Anda sekarang (tersimpan terenkripsi dengan salt
+                dan terkunci setelah pengaturan awal selesai).
               </p>
             </div>
           ) : (
             <div className="space-y-1">
-              <h2 className="text-base font-semibold text-slate-900">Masuk ke Sistem</h2>
+              <h2 className="text-base font-semibold text-slate-900">
+                Masuk dengan Username & Password
+              </h2>
               <p className="text-xs text-slate-500">
                 {backend === 'gas'
-                  ? 'Masuk menggunakan akun pada tab Pengguna Google Sheet Anda.'
-                  : 'Gunakan akun Administrator atau Guru yang telah terdaftar.'}
+                  ? 'Masuk menggunakan akun default Admin atau akun Guru di tab Pengguna Google Sheet.'
+                  : 'Gunakan akun default Admin atau akun Guru yang telah dibuat Administrator.'}
               </p>
             </div>
           )}
@@ -505,27 +527,44 @@ export function LoginScreen({
             )}
 
             <label className="block">
-              <span className="text-xs font-medium text-slate-700">Username</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-700">Username</span>
+                {effectiveMode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={handleUseDefaultUsername}
+                    className="text-[11px] font-medium text-sky-700 hover:underline"
+                  >
+                    Isi default: admin
+                  </button>
+                )}
+              </div>
               <input
                 type="text"
                 required
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder={effectiveMode === 'setup' ? 'admin' : 'Masukkan username'}
+                placeholder={effectiveMode === 'setup' ? 'admin' : 'Masukkan username (mis. admin)'}
                 className="mt-1 w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-md focus:ring-2 focus:ring-sky-600/20"
               />
             </label>
 
             <label className="block">
-              <span className="text-xs font-medium text-slate-700">Password</span>
+              <span className="text-xs font-medium text-slate-700">
+                {effectiveMode === 'setup' ? 'Buat Password Admin' : 'Password'}
+              </span>
               <div className="relative mt-1">
                 <input
+                  ref={passwordInputRef}
                   type={showPassword ? 'text' : 'password'}
                   required
                   autoComplete={effectiveMode === 'setup' ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  onKeyDown={handlePasswordKeyEvent}
+                  onKeyUp={handlePasswordKeyEvent}
+                  onBlur={() => setCapsLockOn(false)}
                   placeholder={effectiveMode === 'setup' ? 'Minimal 6 karakter' : 'Masukkan password'}
                   className="w-full pl-3 pr-10 py-2 text-sm border border-slate-200 rounded-md focus:ring-2 focus:ring-sky-600/20"
                 />
@@ -538,6 +577,11 @@ export function LoginScreen({
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
+              {capsLockOn && (
+                <span className="mt-1 block text-[11px] text-amber-700">
+                  Perhatian: Caps Lock sedang aktif.
+                </span>
+              )}
             </label>
 
             {effectiveMode === 'setup' && (
@@ -563,11 +607,23 @@ export function LoginScreen({
               {loading
                 ? 'Memproses...'
                 : effectiveMode === 'setup'
-                  ? 'Buat Akun Admin & Masuk'
+                  ? 'Aktifkan Akun Default & Masuk'
                   : 'Masuk'}
             </button>
           </form>
           )}
+
+          {/* Default login info (no hardcoded passwords) */}
+          <div className="p-3 rounded-md bg-slate-50 border border-slate-200 text-[11px] text-slate-600 space-y-1">
+            <div className="font-semibold text-slate-800">Info Login Default</div>
+            <p className="leading-relaxed">
+              Username default: <code className="font-mono font-semibold text-slate-900">admin</code>.
+              Password awal dibuat pada layar aktivasi pertama (atau diatur permanen di{' '}
+              <strong>Settings → Secrets</strong> dengan nama{' '}
+              <code className="font-mono">ADMIN_USERNAME</code> dan{' '}
+              <code className="font-mono">ADMIN_PASSWORD</code>).
+            </p>
+          </div>
 
           {/* Role access explanation */}
           <div className="pt-4 border-t border-slate-100 grid grid-cols-2 gap-3 text-[11px] text-slate-500">

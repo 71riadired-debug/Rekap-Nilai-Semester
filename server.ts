@@ -8,6 +8,7 @@ import {
 } from './server/excelTemplate.ts';
 import {
   authenticateUser,
+  changeOwnPassword,
   createManagedUser,
   deleteManagedUser,
   isAuthInitialized,
@@ -158,6 +159,22 @@ async function startServer() {
 
   app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
     res.json({ ok: true, user: req.authUser });
+  });
+
+  app.post('/api/auth/change-password', requireAuth, (req: AuthedRequest, res) => {
+    try {
+      const { currentPassword, newPassword } = req.body as {
+        currentPassword?: string;
+        newPassword?: string;
+      };
+      changeOwnPassword(req.authUser?.id ?? '', currentPassword ?? '', newPassword ?? '');
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Gagal mengganti password.',
+      });
+    }
   });
 
   // Admin-only user management (Guru & Admin accounts)

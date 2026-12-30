@@ -5,6 +5,7 @@ import {
   Download,
   Edit3,
   FileSpreadsheet,
+  KeyRound,
   LayoutDashboard,
   Link2,
   LogOut,
@@ -54,6 +55,7 @@ import { LoginScreen, type AuthBackendMode } from './components/LoginScreen';
 import { UsersView } from './components/UsersView';
 import { SubjectManager } from './components/SubjectManager';
 import { SchoolLogo } from './components/SchoolLogo';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { callGasAction, fetchApi, readJsonSafely } from './utils/safeFetch';
 import { canEditStudentClass, getAllowedSubjectSet } from './utils/teacherPermissions';
 
@@ -146,6 +148,7 @@ export default function App() {
   const [newStudentKelas, setNewStudentKelas] = useState(config.kelasDefault);
   const [newStudentJk, setNewStudentJk] = useState<'L' | 'P'>('L');
   const [addStudentError, setAddStudentError] = useState<string | null>(null);
+  const [showChangePassword, setShowChangePassword] = useState(false);
 
   // Check auth bootstrap status on initial load
   const checkAuthStatus = async () => {
@@ -942,13 +945,25 @@ export default function App() {
               </div>
             )}
           </div>
-          <button
-            onClick={handleLogout}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Keluar
-          </button>
+          <div className="flex items-center gap-2">
+            {authBackend !== 'preview' && (
+              <button
+                type="button"
+                onClick={() => setShowChangePassword(true)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                Password
+              </button>
+            )}
+            <button
+              onClick={handleLogout}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Keluar
+            </button>
+          </div>
           <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-400 font-mono tabular-nums">
             {db.sourceLabel} · KKM {config.kkm}
           </div>
@@ -1970,6 +1985,14 @@ export default function App() {
           </div>
         </div>
       )}
+      <ChangePasswordModal
+        isOpen={showChangePassword}
+        user={authUser}
+        authToken={authToken}
+        authBackend={authBackend}
+        gasAuthUrl={gasAuthUrl}
+        onClose={() => setShowChangePassword(false)}
+      />
     </div>
   );
 }
