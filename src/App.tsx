@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   BookMarked,
-  BookOpen,
   Code2,
   Download,
   Edit3,
@@ -51,10 +50,12 @@ import { GradeEditModal } from './components/GradeEditModal';
 import { SheetSchemaView } from './components/SheetSchemaView';
 import { AppsScriptView } from './components/AppsScriptView';
 import { ConnectionView } from './components/ConnectionView';
-import { LoginScreen } from './components/LoginScreen';
+import { LoginScreen, type AuthBackendMode } from './components/LoginScreen';
 import { UsersView } from './components/UsersView';
 import { SubjectManager } from './components/SubjectManager';
-import { readJsonSafely } from './utils/safeFetch';
+import { SchoolLogo } from './components/SchoolLogo';
+import { callGasAction, fetchApi, readJsonSafely } from './utils/safeFetch';
+import { canEditStudentClass, getAllowedSubjectSet } from './utils/teacherPermissions';
 
 const STORAGE_CONFIG_KEY = 'rekap_nilai_config_v1';
 const STORAGE_SUBJECTS_KEY = 'rekap_nilai_subjects_v1';
@@ -105,6 +106,9 @@ export default function App() {
   const [authChecking, setAuthChecking] = useState(true);
   const [authInitialized, setAuthInitialized] = useState(true);
   const [envAdminConfigured, setEnvAdminConfigured] = useState(false);
+  const [serverApiUnavailable, setServerApiUnavailable] = useState(false);
+  const [authBackend, setAuthBackend] = useState<AuthBackendMode>('server');
+  const [gasAuthUrl, setGasAuthUrl] = useState('');
   const [authStatusError, setAuthStatusError] = useState<string | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -147,8 +151,16 @@ export default function App() {
   const checkAuthStatus = async () => {
     setAuthChecking(true);
     setAuthStatusError(null);
+    setServerApiUnavailable(false);
     try {
-      const res = await fetch('/api/auth/status');
+      const { response: res } = await fetchApi('/api/auth/status');
+      if (res.status === 404) {
+        setServerApiUnavailable(true);
+        setAuthStatusError(
+          'Alamat layanan login server tidak ditemukan (HTTP 404). Anda dapat masuk langsung menggunakan URL Web App Google Apps Script (/exec).'
+        );
+        return;
+      }
       const json = await readJsonSafely<{
         ok?: boolean;
         initialized?: boolean;
@@ -177,10 +189,14 @@ export default function App() {
 
   const handleLogout = async () => {
     if (authToken) {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${authToken}` },
-      }).catch(() => {});
+      if (authBackend === 'gas' && gasAuthUrl) {
+        await callGasAction(gasAuthUrl, { action: 'logout', token: authToken }).catch(() => {});
+      } else {
+        await fetchApi('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${authToken}` },
+        }).catch(() => {});
+      }
     }
     setAuthToken(null);
     setAuthUser(null);
@@ -192,9 +208,19 @@ export default function App() {
     setSyncSuccess(null);
   };
 
-  const handleAuthenticated = (user: AuthUser, token: string) => {
+  const handleAuthenticated = (
+    user: AuthUser,
+    token: string,
+    backend: AuthBackendMode = 'server',
+    gasUrlUsed?: string
+  ) => {
     setAuthUser(user);
     setAuthToken(token);
+    setAuthBackend(backend);
+    if (backend === 'gas' && gasUrlUsed) {
+      setGasAuthUrl(gasUrlUsed);
+      setConfig((prev) => ({ ...prev, gasUrl: gasUrlUsed }));
+    }
     setAuthInitialized(true);
     setView('rekap');
     if (user.role === 'guru' && user.kelasAjar && user.kelasAjar !== '*') {
@@ -434,7 +460,30 @@ export default function App() {
     setSyncError(null);
     setSyncSuccess(null);
     try {
-      const response = await fetch('/api/gas/fetch', {
+      if (authBackend === 'gas') {
+        const directJson = await callGasAction<{
+          ok?: boolean;
+          error?: string;
+        }>(url, { action: 'getAll', token: authToken });
+        if (directJson.ok === false) {
+          if (/sesi/i.test(directJson.error || '')) {
+            handleUnauthorized();
+            return;
+          }
+          throw new Error(directJson.error || 'Gagal terhubung ke Google Apps Script.');
+        }
+        const parsed = normalizeAppsScriptPayload(directJson, db.subjects, config.kkm);
+        setDb(parsed);
+        setSyncSuccess(
+          `Sinkronisasi selesai: ${parsed.students.length} siswa dan ${parsed.subjects.length} mata pelajaran dimuat dari Google Sheet.`
+        );
+        setClassFilter('ALL');
+        setStatusFilter('ALL');
+        setView('rekap');
+        return;
+      }
+
+      const { response } = await fetchApi('/api/gas/fetch', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -484,7 +533,7 @@ export default function App() {
     setSyncError(null);
     setSyncSuccess(null);
     try {
-      const response = await fetch('/api/gas/fetch', {
+      const { response } = await fetchApi('/api/gas/fetch', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -549,48 +598,96 @@ export default function App() {
     syncToRemote: boolean
   ) => {
     const student = db.students.find((s) => s.nis === nis);
+    if (student && !canEditStudentClass(authUser, student.kelas)) {
+      throw new Error(
+        `Anda hanya memiliki akses input nilai untuk kelas ${authUser?.kelasAjar}.`
+      );
+    }
+
+    const allowedSubjects = getAllowedSubjectSet(authUser);
+    const filteredScores: Record<string, number | null> = {};
+    for (const [kode, val] of Object.entries(scores)) {
+      if (!allowedSubjects || allowedSubjects.has(kode.trim().toUpperCase())) {
+        filteredScores[kode] = val;
+      }
+    }
+
     if (syncToRemote && config.gasUrl.trim()) {
-      const resp = await fetch('/api/gas/save', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken ?? ''}`,
-        },
-        body: JSON.stringify({
-          url: config.gasUrl.trim(),
-          payload: {
+      if (authBackend === 'gas') {
+        const directRes = await callGasAction<{ ok?: boolean; error?: string }>(
+          config.gasUrl.trim(),
+          {
             action: 'saveGrade',
+            token: authToken,
             semester,
             nis,
             nama: student?.nama ?? '',
             kelas: student?.kelas ?? '',
-            scores,
+            scores: filteredScores,
             attendance,
             catatan,
+          }
+        );
+        if (directRes.ok === false) {
+          if (/sesi/i.test(directRes.error || '')) {
+            handleUnauthorized();
+          }
+          throw new Error(directRes.error || 'Gagal memperbarui Google Sheet melalui Apps Script.');
+        }
+        setSyncSuccess(`Nilai ${student?.nama ?? nis} (Sem ${ROMAN_SEMESTER[semester]}) tersimpan ke Google Sheet.`);
+      } else {
+        const { response: resp } = await fetchApi('/api/gas/save', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authToken ?? ''}`,
           },
-        }),
-      });
-      if (resp.status === 401) {
-        handleUnauthorized();
-        throw new Error('Sesi berakhir. Silakan masuk kembali.');
+          body: JSON.stringify({
+            url: config.gasUrl.trim(),
+            payload: {
+              action: 'saveGrade',
+              semester,
+              nis,
+              nama: student?.nama ?? '',
+              kelas: student?.kelas ?? '',
+              scores: filteredScores,
+              attendance,
+              catatan,
+            },
+          }),
+        });
+        if (resp.status === 401) {
+          handleUnauthorized();
+          throw new Error('Sesi berakhir. Silakan masuk kembali.');
+        }
+        const result = await readJsonSafely<{ ok: boolean; error?: string }>(resp);
+        if (!resp.ok || !result.ok) {
+          throw new Error(result.error || 'Gagal memperbarui Google Sheet melalui Apps Script.');
+        }
+        setSyncSuccess(`Nilai ${student?.nama ?? nis} (Sem ${ROMAN_SEMESTER[semester]}) tersimpan ke Google Sheet.`);
       }
-      const result = await readJsonSafely<{ ok: boolean; error?: string }>(resp);
-      if (!resp.ok || !result.ok) {
-        throw new Error(result.error || 'Gagal memperbarui Google Sheet melalui Apps Script.');
-      }
-      setSyncSuccess(`Nilai ${student?.nama ?? nis} (Sem ${ROMAN_SEMESTER[semester]}) tersimpan ke Google Sheet.`);
+    } else {
+      setSyncSuccess(`Nilai ${student?.nama ?? nis} (Sem ${ROMAN_SEMESTER[semester]}) berhasil disimpan.`);
     }
 
-    setDb((prev) => ({
-      ...prev,
-      semesters: {
-        ...prev.semesters,
-        [semester]: {
-          ...prev.semesters[semester],
-          [nis]: { nis, scores, attendance, catatan },
+    setDb((prev) => {
+      const existingScores = prev.semesters[semester]?.[nis]?.scores ?? {};
+      return {
+        ...prev,
+        semesters: {
+          ...prev.semesters,
+          [semester]: {
+            ...prev.semesters[semester],
+            [nis]: {
+              nis,
+              scores: allowedSubjects ? { ...existingScores, ...filteredScores } : filteredScores,
+              attendance,
+              catatan,
+            },
+          },
         },
-      },
-    }));
+      };
+    });
   };
 
   const handleDownloadExcel = async (includeData: boolean) => {
@@ -598,7 +695,7 @@ export default function App() {
     setSyncError(null);
     setSyncSuccess(null);
     try {
-      const response = await fetch('/api/template/excel', {
+      const { response } = await fetchApi('/api/template/excel', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -657,6 +754,17 @@ export default function App() {
     }
   };
 
+  const assignedGuruClass =
+    authUser?.role === 'guru' && authUser.kelasAjar && authUser.kelasAjar !== '*'
+      ? authUser.kelasAjar
+      : null;
+
+  const openAddStudentModal = () => {
+    setAddStudentError(null);
+    setNewStudentKelas(assignedGuruClass || config.kelasDefault);
+    setShowAddStudent(true);
+  };
+
   const handleAddStudent = () => {
     const nis = newStudentNis.trim();
     const nama = newStudentNama.trim();
@@ -669,6 +777,7 @@ export default function App() {
       return;
     }
     setAddStudentError(null);
+    const targetClass = assignedGuruClass || newStudentKelas.trim() || config.kelasDefault;
     setDb((prev) => ({
       ...prev,
       students: [
@@ -678,7 +787,7 @@ export default function App() {
           nisn: newStudentNisn.trim(),
           nama,
           jenisKelamin: newStudentJk,
-          kelas: newStudentKelas.trim() || config.kelasDefault,
+          kelas: targetClass,
           statusAktif: 'Aktif',
         },
       ],
@@ -691,9 +800,9 @@ export default function App() {
   };
 
   const canSyncWriteBack =
-    config.enableWriteBack &&
     Boolean(config.gasUrl.trim()) &&
-    config.gasUrl.includes('script.google.com');
+    config.gasUrl.includes('script.google.com') &&
+    (authBackend === 'gas' || config.enableWriteBack);
 
   const isAdmin = authUser?.role === 'admin';
   const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
@@ -718,7 +827,10 @@ export default function App() {
       <LoginScreen
         initialized={authInitialized}
         envAdminConfigured={envAdminConfigured}
+        serverApiUnavailable={serverApiUnavailable}
+        defaultGasUrl={config.gasUrl}
         schoolName={config.namaSekolah}
+        logoUrl={config.logoUrl}
         statusError={authStatusError}
         onRetryStatus={checkAuthStatus}
         onAuthenticated={handleAuthenticated}
@@ -748,7 +860,7 @@ export default function App() {
             onClick={() => navigate('rekap')}
             className="flex items-center gap-2.5 text-left min-w-0"
           >
-            <BookOpen className="w-4 h-4 text-sky-700 shrink-0" />
+            <SchoolLogo logoUrl={config.logoUrl} schoolName={config.namaSekolah} size="sm" />
             <span className="font-semibold text-[15px] tracking-tight text-slate-900 truncate whitespace-nowrap">
               Rekap Nilai
             </span>
@@ -857,22 +969,49 @@ export default function App() {
                 </button>
               )
             ) : (
-              <span className="text-xs text-slate-500 whitespace-nowrap">
-                Akses Guru
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                {authBackend === 'gas' && config.gasUrl.trim() && (
+                  <button
+                    onClick={() => handleFetchAppsScript(config.gasUrl.trim())}
+                    disabled={syncing}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                    {syncing ? 'Sinkron...' : 'Sinkron'}
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    if (db.students.length === 0) {
+                      openAddStudentModal();
+                    } else {
+                      navigate('semester');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  Input Nilai
+                </button>
+              </div>
             )}
           </div>
         </header>
 
         {/* Print-only formal school header */}
         <div className="hidden print-only border-b-2 border-slate-900 pb-4 mb-6">
-          <h2 className="text-lg font-bold text-slate-900">{config.namaSekolah}</h2>
-          <p className="text-sm text-slate-700">
-            Rekapitulasi Nilai Semester I–VI · Tahun Ajaran {config.tahunAjaran} · KKM {config.kkm}
-          </p>
-          <p className="text-xs text-slate-500 mt-1">
-            Wali Kelas: {config.waliKelas} (NIP {config.nipWaliKelas})
-          </p>
+          <div className="flex items-center gap-4">
+            <SchoolLogo logoUrl={config.logoUrl} schoolName={config.namaSekolah} size="lg" />
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">{config.namaSekolah}</h2>
+              <p className="text-sm text-slate-700">
+                Rekapitulasi Nilai Semester I–VI · Tahun Ajaran {config.tahunAjaran} · KKM {config.kkm}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                Wali Kelas: {config.waliKelas} (NIP {config.nipWaliKelas})
+              </p>
+            </div>
+          </div>
         </div>
 
         {/* Workspace Content */}
@@ -986,16 +1125,30 @@ export default function App() {
                         </button>
                       </div>
                     ) : (
-                      <div className="text-xs text-slate-500 max-w-xs">
-                        Data Google Sheet belum terhubung. Silakan hubungi Administrator untuk
-                        sinkronisasi awal atau gunakan{' '}
+                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                        <button
+                          onClick={openAddStudentModal}
+                          className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                          Tambah Siswa & Input Nilai
+                        </button>
+                        {authBackend === 'gas' && config.gasUrl.trim() && (
+                          <button
+                            onClick={() => handleFetchAppsScript(config.gasUrl.trim())}
+                            disabled={syncing}
+                            className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                            Muat Data Sheet
+                          </button>
+                        )}
                         <button
                           onClick={handleLoadSample}
-                          className="text-sky-700 font-medium underline hover:text-sky-900"
+                          className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-medium text-sky-800 bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100 transition-colors whitespace-nowrap"
                         >
-                          pratinjau contoh
+                          Pratinjau Data Contoh
                         </button>
-                        .
                       </div>
                     )}
                 </section>
@@ -1111,7 +1264,20 @@ export default function App() {
                     </select>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => {
+                        if (db.students.length === 0) {
+                          openAddStudentModal();
+                        } else {
+                          navigate('semester');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Input Nilai
+                    </button>
                     <button
                       onClick={() => window.print()}
                       disabled={db.students.length === 0}
@@ -1300,14 +1466,11 @@ export default function App() {
                     </button>
                   )}
                   <button
-                    onClick={() => {
-                      setNewStudentKelas(config.kelasDefault);
-                      setShowAddStudent(true);
-                    }}
+                    onClick={openAddStudentModal}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 whitespace-nowrap"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
-                    Tambah Siswa
+                    Tambah Siswa & Nilai
                   </button>
                   <button
                     onClick={() => {
@@ -1435,16 +1598,21 @@ export default function App() {
                             <td className="py-2.5 px-2.5 text-center font-mono tabular-nums text-slate-700">
                               {row.rank ?? '—'}
                             </td>
-                            <td className="py-2.5 px-3 text-right no-print">
-                              <button
-                                onClick={() =>
-                                  setEditTarget({ nis: row.student.nis, semester: activeSemester })
-                                }
-                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-sky-700 hover:bg-sky-50 rounded transition-colors"
-                                aria-label={`Edit nilai ${row.student.nama}`}
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
+                            <td className="py-2.5 px-3 text-right no-print whitespace-nowrap">
+                              {canEditStudentClass(authUser, row.student.kelas) ? (
+                                <button
+                                  onClick={() =>
+                                    setEditTarget({ nis: row.student.nis, semester: activeSemester })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-sky-700 hover:bg-sky-50 rounded transition-colors"
+                                  aria-label={`Input nilai ${row.student.nama}`}
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                  <span>Input</span>
+                                </button>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">Terkunci</span>
+                              )}
                             </td>
                           </tr>
                         ))
@@ -1558,6 +1726,8 @@ export default function App() {
           {view === 'users' && isAdmin && (
             <UsersView
               authToken={authToken}
+              authBackend={authBackend}
+              gasAuthUrl={gasAuthUrl || config.gasUrl}
               currentUser={authUser}
               classOptions={classOptions}
               subjectCodes={activeSubjects.map((s) => s.kode)}
@@ -1588,6 +1758,7 @@ export default function App() {
           editTarget ? db.semesters[editTarget.semester]?.[editTarget.nis] : undefined
         }
         config={config}
+        currentUser={authUser}
         canSyncToGas={canSyncWriteBack}
         onClose={() => setEditTarget(null)}
         onSaveLocal={handleSaveGrade}
@@ -1651,9 +1822,10 @@ export default function App() {
                   <span className="font-medium text-slate-700">Kelas</span>
                   <input
                     type="text"
-                    value={newStudentKelas}
+                    disabled={Boolean(assignedGuruClass)}
+                    value={assignedGuruClass || newStudentKelas}
                     onChange={(e) => setNewStudentKelas(e.target.value)}
-                    className="mt-1 w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
+                    className="mt-1 w-full px-3 py-2 text-sm border border-slate-200 rounded-md disabled:bg-slate-100 disabled:text-slate-600"
                   />
                 </label>
                 <label className="block">

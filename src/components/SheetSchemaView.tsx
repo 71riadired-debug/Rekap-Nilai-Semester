@@ -1,8 +1,10 @@
-import { useState } from 'react';
-import { ArrowRight, Check, Copy, Download, FileSpreadsheet } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { AlertCircle, ArrowRight, Check, Copy, Download, FileSpreadsheet, Trash2, Upload } from 'lucide-react';
 import { SchoolConfig, Subject } from '../types/grades';
 import { buildSheetSchemaTabs, generateTemplateCsvForTab } from '../utils/appsScriptGenerator';
 import { downloadTextFile } from '../utils/gradeCalculations';
+import { readLogoFileAsDataUrl, sanitizeLogoUrl } from '../utils/logoHelper';
+import { SchoolLogo } from './SchoolLogo';
 
 interface SheetSchemaViewProps {
   config: SchoolConfig;
@@ -24,6 +26,49 @@ export function SheetSchemaView({
   const tabs = buildSheetSchemaTabs(subjects, config.kkm);
   const [selectedTab, setSelectedTab] = useState<string>('Semester_1..6');
   const [copiedFormula, setCopiedFormula] = useState<string | null>(null);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const [logoUrlInput, setLogoUrlInput] = useState<string>(
+    config.logoUrl && !config.logoUrl.startsWith('data:') ? config.logoUrl : ''
+  );
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLogoError(null);
+    try {
+      const dataUrl = await readLogoFileAsDataUrl(file);
+      if (!dataUrl) {
+        throw new Error('File gambar tidak valid.');
+      }
+      setLogoUrlInput('');
+      onUpdateConfig({ ...config, logoUrl: dataUrl });
+    } catch (err) {
+      setLogoError(err instanceof Error ? err.message : 'Gagal memuat file logo.');
+    }
+  };
+
+  const handleApplyLogoUrl = () => {
+    setLogoError(null);
+    const trimmed = logoUrlInput.trim();
+    if (!trimmed) {
+      onUpdateConfig({ ...config, logoUrl: '' });
+      return;
+    }
+    const safe = sanitizeLogoUrl(trimmed);
+    if (!safe) {
+      setLogoError('Masukkan URL gambar yang valid (diawali https:// atau http://).');
+      return;
+    }
+    onUpdateConfig({ ...config, logoUrl: safe });
+  };
+
+  const handleRemoveLogo = () => {
+    setLogoError(null);
+    setLogoUrlInput('');
+    onUpdateConfig({ ...config, logoUrl: '' });
+  };
 
   const activeSchema = tabs.find((t) => t.tabName === selectedTab) ?? tabs[0];
 
@@ -179,12 +224,77 @@ export function SheetSchemaView({
         <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
           <div>
             <h3 className="text-sm font-semibold text-slate-900">
-              Identitas Sekolah & KKM
+              Identitas Sekolah, Logo & KKM
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Perubahan otomatis memperbarui kop cetak dan konfigurasi pada kode Apps Script.
+              Logo tampil di halaman login, header aplikasi, dan kop cetak.
             </p>
           </div>
+
+          {/* School logo uploader & URL */}
+          <div className="p-3.5 rounded-md border border-slate-200 bg-slate-50/70 space-y-3">
+            <div className="flex items-center gap-3.5">
+              <SchoolLogo logoUrl={config.logoUrl} schoolName={config.namaSekolah} size="lg" />
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="text-xs font-medium text-slate-800">Logo Sekolah</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={handleLogoFileChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Unggah Logo
+                  </button>
+                  {config.logoUrl && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveLogo}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-white border border-rose-200 rounded-md hover:bg-rose-50 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Hapus
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  PNG, JPG, WebP, atau GIF (maks. 1,5 MB).
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="url"
+                value={logoUrlInput}
+                onChange={(e) => setLogoUrlInput(e.target.value)}
+                placeholder="Atau tempel URL logo (https://...)"
+                className="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-md text-slate-900"
+              />
+              <button
+                type="button"
+                onClick={handleApplyLogoUrl}
+                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-100 whitespace-nowrap"
+              >
+                Terapkan URL
+              </button>
+            </div>
+
+            {logoError && (
+              <div className="flex items-start gap-1.5 text-[11px] text-rose-700">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{logoError}</span>
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
             <label className="sm:col-span-2 block">
               <span className="font-medium text-slate-700">Nama Sekolah</span>

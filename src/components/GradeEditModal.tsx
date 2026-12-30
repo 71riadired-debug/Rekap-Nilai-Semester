@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { X, AlertCircle, CheckCircle2 } from 'lucide-react';
 import {
   AttendanceRecord,
+  AuthUser,
   ROMAN_SEMESTER,
   SchoolConfig,
   SemesterEntry,
@@ -10,6 +11,7 @@ import {
   Subject,
 } from '../types/grades';
 import { parseNumericScore } from '../utils/gradeCalculations';
+import { getAllowedSubjectSet } from '../utils/teacherPermissions';
 
 interface GradeEditModalProps {
   isOpen: boolean;
@@ -18,6 +20,7 @@ interface GradeEditModalProps {
   subjects: Subject[];
   existingEntry: SemesterEntry | undefined;
   config: SchoolConfig;
+  currentUser?: AuthUser | null;
   canSyncToGas: boolean;
   onClose: () => void;
   onSaveLocal: (
@@ -37,11 +40,13 @@ export function GradeEditModal({
   subjects,
   existingEntry,
   config,
+  currentUser,
   canSyncToGas,
   onClose,
   onSaveLocal,
 }: GradeEditModalProps) {
   const activeSubjects = subjects.filter((s) => s.aktif);
+  const allowedSubjects = getAllowedSubjectSet(currentUser);
   const [scoreInputs, setScoreInputs] = useState<Record<string, string>>({});
   const [sakit, setSakit] = useState('0');
   const [izin, setIzin] = useState('0');
@@ -72,6 +77,9 @@ export function GradeEditModal({
   const parsedScores = (): Record<string, number | null> => {
     const out: Record<string, number | null> = {};
     for (const s of activeSubjects) {
+      if (allowedSubjects && !allowedSubjects.has(s.kode.toUpperCase())) {
+        continue;
+      }
       out[s.kode] = parseNumericScore(scoreInputs[s.kode]);
     }
     return out;
@@ -134,22 +142,35 @@ export function GradeEditModal({
 
           {/* Subject inputs */}
           <div>
-            <div className="text-xs font-medium text-slate-700 mb-3">
-              Nilai Mata Pelajaran (skala 0–100, kosongkan bila belum ada)
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div className="text-xs font-medium text-slate-700">
+                Nilai Mata Pelajaran (skala 0–100, kosongkan bila belum ada)
+              </div>
+              {allowedSubjects && (
+                <span className="text-[11px] font-mono text-sky-800 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded">
+                  Akses Mapel: {Array.from(allowedSubjects).join(', ')}
+                </span>
+              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {activeSubjects.map((s) => {
+                const editable = !allowedSubjects || allowedSubjects.has(s.kode.toUpperCase());
                 const parsed = parseNumericScore(scoreInputs[s.kode]);
                 const below = parsed !== null && parsed < (s.kkm || config.kkm);
                 return (
                   <label
                     key={s.kode}
-                    className="flex items-center justify-between gap-3 px-3 py-2 border border-slate-200 rounded-md bg-slate-50/40"
+                    className={`flex items-center justify-between gap-3 px-3 py-2 border rounded-md ${
+                      editable
+                        ? 'border-slate-200 bg-slate-50/40'
+                        : 'border-slate-100 bg-slate-50 opacity-60'
+                    }`}
                   >
                     <div className="min-w-0">
                       <div className="text-xs font-medium text-slate-800 truncate">{s.nama}</div>
                       <div className="text-[11px] font-mono text-slate-400">
                         {s.kode} · KKM {s.kkm}
+                        {!editable && ' · Terkunci'}
                       </div>
                     </div>
                     <input
@@ -157,12 +178,13 @@ export function GradeEditModal({
                       min={0}
                       max={100}
                       step="0.01"
+                      disabled={!editable}
                       value={scoreInputs[s.kode] ?? ''}
                       onChange={(e) =>
                         setScoreInputs((prev) => ({ ...prev, [s.kode]: e.target.value }))
                       }
                       placeholder="—"
-                      className={`w-20 px-2.5 py-1.5 text-right font-mono tabular-nums text-sm border rounded-md bg-white focus:ring-2 focus:ring-sky-600/20 ${
+                      className={`w-20 px-2.5 py-1.5 text-right font-mono tabular-nums text-sm border rounded-md bg-white focus:ring-2 focus:ring-sky-600/20 disabled:bg-slate-100 disabled:cursor-not-allowed ${
                         below
                           ? 'border-rose-300 text-rose-700'
                           : 'border-slate-200 text-slate-900'
@@ -268,9 +290,13 @@ export function GradeEditModal({
               type="button"
               disabled={saving}
               onClick={() => handleSubmit(false)}
-              className="px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md hover:bg-slate-100 disabled:opacity-50"
+              className={`px-3.5 py-2 text-xs font-medium rounded-md disabled:opacity-50 ${
+                canSyncToGas
+                  ? 'text-slate-800 bg-white border border-slate-300 hover:bg-slate-100'
+                  : 'text-white bg-slate-900 hover:bg-slate-800'
+              }`}
             >
-              Simpan Lokal
+              {saving ? 'Menyimpan...' : canSyncToGas ? 'Simpan Lokal' : 'Simpan Nilai'}
             </button>
             {canSyncToGas && !confirmRemote && (
               <button

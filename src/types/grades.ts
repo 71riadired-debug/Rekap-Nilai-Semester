@@ -32,6 +32,7 @@ export type DataSourceMode =
 
 export interface SchoolConfig {
   namaSekolah: string;
+  logoUrl: string;
   tahunAjaran: string;
   kelasDefault: string;
   waliKelas: string;
@@ -158,6 +159,7 @@ export const DEFAULT_SUBJECTS: Subject[] = [
 
 export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
   namaSekolah: 'SMA Negeri 1 Nusantara',
+  logoUrl: '',
   tahunAjaran: '2024/2025',
   kelasDefault: 'XII IPA 1',
   waliKelas: 'Nama Wali Kelas, S.Pd.',

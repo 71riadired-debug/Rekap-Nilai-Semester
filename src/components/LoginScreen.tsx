@@ -1,26 +1,56 @@
 import { useEffect, useState } from 'react';
-import { BookOpen, Eye, EyeOff, AlertCircle, ShieldCheck, RefreshCw } from 'lucide-react';
+import { Eye, EyeOff, AlertCircle, ShieldCheck, RefreshCw, Link2 } from 'lucide-react';
 import type { AuthUser } from '../types/grades';
-import { readJsonSafely } from '../utils/safeFetch';
+import {
+  callGasAction,
+  fetchApi,
+  normalizeGasUser,
+  readJsonSafely,
+  validateGasWebAppUrl,
+} from '../utils/safeFetch';
+import { SchoolLogo } from './SchoolLogo';
+
+export type AuthBackendMode = 'server' | 'gas';
 
 interface LoginScreenProps {
   initialized: boolean;
   envAdminConfigured: boolean;
+  serverApiUnavailable?: boolean;
+  defaultGasUrl?: string;
   schoolName: string;
+  logoUrl?: string;
   statusError?: string | null;
   onRetryStatus?: () => void;
-  onAuthenticated: (user: AuthUser, token: string) => void;
+  onAuthenticated: (
+    user: AuthUser,
+    token: string,
+    backend: AuthBackendMode,
+    gasUrl?: string
+  ) => void;
 }
 
 export function LoginScreen({
   initialized,
   envAdminConfigured,
+  serverApiUnavailable = false,
+  defaultGasUrl = '',
   schoolName,
+  logoUrl,
   statusError,
   onRetryStatus,
   onAuthenticated,
 }: LoginScreenProps) {
+  const [backend, setBackend] = useState<AuthBackendMode>(
+    serverApiUnavailable ? 'gas' : 'server'
+  );
   const [mode, setMode] = useState<'login' | 'setup'>(initialized ? 'login' : 'setup');
+
+  // Google Apps Script direct auth state
+  const [gasUrl, setGasUrl] = useState(defaultGasUrl);
+  const [gasChecking, setGasChecking] = useState(false);
+  const [gasInitialized, setGasInitialized] = useState<boolean | null>(null);
+  const [gasInfo, setGasInfo] = useState<string | null>(null);
+
   const [username, setUsername] = useState('');
   const [nama, setNama] = useState('');
   const [password, setPassword] = useState('');
@@ -30,10 +60,65 @@ export function LoginScreen({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setMode(!initialized && !envAdminConfigured ? 'setup' : 'login');
-  }, [initialized, envAdminConfigured]);
+    if (serverApiUnavailable) {
+      setBackend('gas');
+    } else {
+      setBackend('server');
+    }
+  }, [serverApiUnavailable]);
 
-  const effectiveMode = !initialized && !envAdminConfigured ? 'setup' : mode;
+  useEffect(() => {
+    if (backend === 'server') {
+      setMode(!initialized && !envAdminConfigured ? 'setup' : 'login');
+    } else if (gasInitialized === false) {
+      setMode('setup');
+    } else if (gasInitialized === true) {
+      setMode('login');
+    }
+  }, [backend, initialized, envAdminConfigured, gasInitialized]);
+
+  const effectiveMode =
+    backend === 'server'
+      ? !initialized && !envAdminConfigured
+        ? 'setup'
+        : mode
+      : gasInitialized === false
+        ? 'setup'
+        : mode;
+
+  const handleCheckGasStatus = async () => {
+    setError(null);
+    setGasInfo(null);
+    setGasChecking(true);
+    try {
+      const validUrl = validateGasWebAppUrl(gasUrl);
+      const json = await callGasAction<{
+        ok?: boolean;
+        initialized?: boolean;
+        error?: string;
+      }>(validUrl, { action: 'authStatus' });
+      if (!json.ok) {
+        throw new Error(json.error || 'Gagal memeriksa status Google Apps Script.');
+      }
+      const hasAdmin = Boolean(json.initialized);
+      setGasInitialized(hasAdmin);
+      setMode(hasAdmin ? 'login' : 'setup');
+      setGasInfo(
+        hasAdmin
+          ? 'Terhubung ke Google Sheet. Silakan masuk dengan akun Admin atau Guru.'
+          : 'Terhubung ke Google Sheet. Belum ada akun Admin — silakan buat akun Admin pertama.'
+      );
+    } catch (err) {
+      setGasInitialized(null);
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Tidak dapat terhubung ke URL Google Apps Script.'
+      );
+    } finally {
+      setGasChecking(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,13 +137,33 @@ export function LoginScreen({
 
     setLoading(true);
     try {
+      if (backend === 'gas') {
+        const validUrl = validateGasWebAppUrl(gasUrl);
+        const action = effectiveMode === 'setup' ? 'setupAdmin' : 'login';
+        const payload =
+          effectiveMode === 'setup'
+            ? { action, username: username.trim(), nama: nama.trim(), password }
+            : { action, username: username.trim(), password };
+        const json = await callGasAction<{
+          ok: boolean;
+          user?: Partial<AuthUser>;
+          token?: string;
+          error?: string;
+        }>(validUrl, payload);
+        if (!json.ok || !json.user || !json.token) {
+          throw new Error(json.error || 'Gagal masuk melalui Google Apps Script.');
+        }
+        onAuthenticated(normalizeGasUser(json.user), json.token, 'gas', validUrl);
+        return;
+      }
+
       const endpoint = effectiveMode === 'setup' ? '/api/auth/setup-admin' : '/api/auth/login';
       const body =
         effectiveMode === 'setup'
           ? { username: username.trim(), nama: nama.trim(), password }
           : { username: username.trim(), password };
 
-      const res = await fetch(endpoint, {
+      const { response: res } = await fetchApi(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -72,7 +177,7 @@ export function LoginScreen({
       if (!res.ok || !json.ok || !json.user || !json.token) {
         throw new Error(json.error || 'Gagal memproses login.');
       }
-      onAuthenticated(json.user, json.token);
+      onAuthenticated(json.user, json.token, 'server');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Terjadi kesalahan saat masuk.');
     } finally {
@@ -84,9 +189,9 @@ export function LoginScreen({
     <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-md space-y-6">
         {/* Brand header */}
-        <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-slate-900 text-white">
-            <BookOpen className="w-5 h-5" />
+        <div className="text-center space-y-2.5">
+          <div className="flex justify-center">
+            <SchoolLogo logoUrl={logoUrl} schoolName={schoolName} size="lg" />
           </div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-900">
             Rekap Nilai Semester I–VI
@@ -96,6 +201,38 @@ export function LoginScreen({
 
         {/* Auth Card */}
         <div className="bg-white border border-slate-200 rounded-lg p-6 sm:p-7 space-y-5">
+          {/* Backend selector */}
+          <div className="flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs font-medium">
+            <button
+              type="button"
+              onClick={() => {
+                setBackend('server');
+                setError(null);
+              }}
+              className={`flex-1 py-1.5 px-2 rounded transition-colors ${
+                backend === 'server'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              Server Aplikasi
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBackend('gas');
+                setError(null);
+              }}
+              className={`flex-1 py-1.5 px-2 rounded transition-colors ${
+                backend === 'gas'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              Google Apps Script
+            </button>
+          </div>
+
           {effectiveMode === 'setup' ? (
             <div className="space-y-1">
               <div className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-800">
@@ -114,28 +251,56 @@ export function LoginScreen({
             <div className="space-y-1">
               <h2 className="text-base font-semibold text-slate-900">Masuk ke Sistem</h2>
               <p className="text-xs text-slate-500">
-                Gunakan akun <strong>Administrator</strong> atau <strong>Guru</strong> yang telah
-                terdaftar.
+                {backend === 'gas'
+                  ? 'Masuk menggunakan akun yang tersimpan di tab Pengguna Google Sheet Anda.'
+                  : 'Gunakan akun Administrator atau Guru yang telah terdaftar.'}
               </p>
             </div>
           )}
 
-          {statusError && (
+          {backend === 'server' && statusError && (
             <div className="p-3 border border-amber-200 bg-amber-50 text-amber-900 rounded-md text-xs space-y-2">
               <div className="flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{statusError}</span>
               </div>
-              {onRetryStatus && (
+              <div className="flex flex-wrap gap-2">
+                {onRetryStatus && (
+                  <button
+                    type="button"
+                    onClick={onRetryStatus}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-amber-900 bg-white border border-amber-300 rounded hover:bg-amber-100 transition-colors"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Muat Ulang Status
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={onRetryStatus}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-amber-900 bg-white border border-amber-300 rounded hover:bg-amber-100 transition-colors"
+                  onClick={() => {
+                    setBackend('gas');
+                    setError(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-sky-900 bg-white border border-sky-300 rounded hover:bg-sky-50 transition-colors"
                 >
-                  <RefreshCw className="w-3 h-3" />
-                  Muat Ulang Status Server
+                  <Link2 className="w-3 h-3" />
+                  Masuk via Apps Script
                 </button>
-              )}
+              </div>
+            </div>
+          )}
+
+          {backend === 'gas' && serverApiUnavailable && !gasInfo && (
+            <div className="p-3 border border-sky-200 bg-sky-50 text-sky-900 rounded-md text-xs leading-relaxed">
+              Layanan server internal tidak aktif di alamat ini, jadi Anda dapat masuk langsung
+              melalui URL Web App <strong>Google Apps Script (/exec)</strong> yang terhubung ke
+              Google Sheet Anda.
+            </div>
+          )}
+
+          {backend === 'gas' && gasInfo && (
+            <div className="p-3 border border-emerald-200 bg-emerald-50 text-emerald-900 rounded-md text-xs">
+              {gasInfo}
             </div>
           )}
 
@@ -147,6 +312,46 @@ export function LoginScreen({
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            {backend === 'gas' && (
+              <div className="space-y-2">
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700">
+                    URL Web App Google Apps Script (/exec)
+                  </span>
+                  <input
+                    type="url"
+                    required
+                    value={gasUrl}
+                    onChange={(e) => {
+                      setGasUrl(e.target.value);
+                      setGasInitialized(null);
+                      setGasInfo(null);
+                    }}
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    className="mt-1 w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-md focus:ring-2 focus:ring-sky-600/20"
+                  />
+                </label>
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    disabled={gasChecking || !gasUrl.trim()}
+                    onClick={handleCheckGasStatus}
+                    className="inline-flex items-center gap-1 font-medium text-sky-700 hover:underline disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${gasChecking ? 'animate-spin' : ''}`} />
+                    {gasChecking ? 'Memeriksa...' : 'Cek Status Sheet'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode((m) => (m === 'login' ? 'setup' : 'login'))}
+                    className="text-slate-500 hover:text-slate-800 hover:underline"
+                  >
+                    {effectiveMode === 'setup' ? 'Sudah punya akun?' : 'Buat Admin pertama?'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {effectiveMode === 'setup' && (
               <label className="block">
                 <span className="text-xs font-medium text-slate-700">Nama Lengkap Admin</span>
@@ -241,7 +446,7 @@ export function LoginScreen({
             </div>
           </div>
 
-          {initialized && effectiveMode === 'setup' && (
+          {backend === 'server' && initialized && effectiveMode === 'setup' && (
             <button
               type="button"
               onClick={() => setMode('login')}

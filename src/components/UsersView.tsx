@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Plus, Trash2, KeyRound, AlertCircle, CheckCircle2 } from 'lucide-react';
 import type { AuthUser, UserRole } from '../types/grades';
-import { readJsonSafely } from '../utils/safeFetch';
+import {
+  callGasAction,
+  fetchApi,
+  normalizeGasUser,
+  readJsonSafely,
+} from '../utils/safeFetch';
 
 interface UsersViewProps {
   authToken: string;
+  authBackend: 'server' | 'gas';
+  gasAuthUrl?: string;
   currentUser: AuthUser;
   classOptions: string[];
   subjectCodes: string[];
@@ -13,6 +20,8 @@ interface UsersViewProps {
 
 export function UsersView({
   authToken,
+  authBackend,
+  gasAuthUrl = '',
   currentUser,
   classOptions,
   subjectCodes,
@@ -48,7 +57,24 @@ export function UsersView({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/users', { headers: authHeaders });
+      if (authBackend === 'gas') {
+        const json = await callGasAction<{
+          ok: boolean;
+          users?: Partial<AuthUser>[];
+          error?: string;
+        }>(gasAuthUrl, { action: 'listUsers', token: authToken });
+        if (!json.ok) {
+          if (/sesi/i.test(json.error || '')) {
+            onUnauthorized();
+            return;
+          }
+          throw new Error(json.error || 'Gagal memuat daftar pengguna.');
+        }
+        setUsers((json.users || []).map(normalizeGasUser));
+        return;
+      }
+
+      const { response: res } = await fetchApi('/api/users', { headers: authHeaders });
       if (res.status === 401) {
         onUnauthorized();
         return;
@@ -67,7 +93,7 @@ export function UsersView({
 
   useEffect(() => {
     fetchUsers();
-  }, [authToken]);
+  }, [authToken, authBackend, gasAuthUrl]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,26 +101,50 @@ export function UsersView({
     setNotice(null);
     setSubmitting(true);
     try {
-      const res = await fetch('/api/users', {
-        method: 'POST',
-        headers: authHeaders,
-        body: JSON.stringify({
-          username: username.trim(),
-          nama: nama.trim(),
-          password,
-          role,
-          kelasAjar: role === 'admin' ? '*' : kelasAjar.trim() || '*',
-          mapelAjar: role === 'admin' ? '*' : mapelAjar.trim() || '*',
-        }),
-      });
-      if (res.status === 401) {
-        onUnauthorized();
-        return;
+      const payload = {
+        username: username.trim(),
+        nama: nama.trim(),
+        password,
+        role,
+        kelasAjar: role === 'admin' ? '*' : kelasAjar.trim() || '*',
+        mapelAjar: role === 'admin' ? '*' : mapelAjar.trim() || '*',
+      };
+
+      if (authBackend === 'gas') {
+        const json = await callGasAction<{
+          ok: boolean;
+          users?: Partial<AuthUser>[];
+          error?: string;
+        }>(gasAuthUrl, { action: 'addUser', token: authToken, ...payload });
+        if (!json.ok) {
+          if (/sesi/i.test(json.error || '')) {
+            onUnauthorized();
+            return;
+          }
+          throw new Error(json.error || 'Gagal menambah pengguna.');
+        }
+        if (Array.isArray(json.users)) {
+          setUsers(json.users.map(normalizeGasUser));
+        } else {
+          await fetchUsers();
+        }
+      } else {
+        const { response: res } = await fetchApi('/api/users', {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify(payload),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          return;
+        }
+        const json = await readJsonSafely<{ ok: boolean; user?: AuthUser; error?: string }>(res);
+        if (!res.ok || !json.ok) {
+          throw new Error(json.error || 'Gagal menambah pengguna.');
+        }
+        await fetchUsers();
       }
-      const json = await readJsonSafely<{ ok: boolean; user?: AuthUser; error?: string }>(res);
-      if (!res.ok || !json.ok) {
-        throw new Error(json.error || 'Gagal menambah pengguna.');
-      }
+
       setNotice(`Akun ${role === 'admin' ? 'Admin' : 'Guru'} "${username.trim()}" berhasil ditambahkan.`);
       setUsername('');
       setNama('');
@@ -102,7 +152,6 @@ export function UsersView({
       setRole('guru');
       setKelasAjar('*');
       setMapelAjar('*');
-      await fetchUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menambah pengguna.');
     } finally {
@@ -114,19 +163,39 @@ export function UsersView({
     setError(null);
     setNotice(null);
     try {
-      const res = await fetch(`/api/users/${target.id}`, {
-        method: 'PATCH',
-        headers: authHeaders,
-        body: JSON.stringify({ aktif: !target.aktif }),
-      });
-      if (res.status === 401) {
-        onUnauthorized();
-        return;
+      if (authBackend === 'gas') {
+        const json = await callGasAction<{
+          ok: boolean;
+          users?: Partial<AuthUser>[];
+          error?: string;
+        }>(gasAuthUrl, { action: 'toggleUser', token: authToken, username: target.username });
+        if (!json.ok) {
+          if (/sesi/i.test(json.error || '')) {
+            onUnauthorized();
+            return;
+          }
+          throw new Error(json.error || 'Gagal mengubah status akun.');
+        }
+        if (Array.isArray(json.users)) {
+          setUsers(json.users.map(normalizeGasUser));
+        } else {
+          await fetchUsers();
+        }
+      } else {
+        const { response: res } = await fetchApi(`/api/users/${target.id}`, {
+          method: 'PATCH',
+          headers: authHeaders,
+          body: JSON.stringify({ aktif: !target.aktif }),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          return;
+        }
+        const json = await readJsonSafely<{ ok: boolean; error?: string }>(res);
+        if (!res.ok || !json.ok) throw new Error(json.error || 'Gagal mengubah status akun.');
+        await fetchUsers();
       }
-      const json = await readJsonSafely<{ ok: boolean; error?: string }>(res);
-      if (!res.ok || !json.ok) throw new Error(json.error || 'Gagal mengubah status akun.');
       setNotice(`Status akun "${target.username}" berhasil diperbarui.`);
-      await fetchUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memperbarui status.');
     }
@@ -137,17 +206,33 @@ export function UsersView({
     setError(null);
     setNotice(null);
     try {
-      const res = await fetch(`/api/users/${resetTarget.id}`, {
-        method: 'PATCH',
-        headers: authHeaders,
-        body: JSON.stringify({ newPassword }),
-      });
-      if (res.status === 401) {
-        onUnauthorized();
-        return;
+      if (authBackend === 'gas') {
+        const json = await callGasAction<{ ok: boolean; error?: string }>(gasAuthUrl, {
+          action: 'resetUserPassword',
+          token: authToken,
+          username: resetTarget.username,
+          newPassword,
+        });
+        if (!json.ok) {
+          if (/sesi/i.test(json.error || '')) {
+            onUnauthorized();
+            return;
+          }
+          throw new Error(json.error || 'Gagal mengatur ulang password.');
+        }
+      } else {
+        const { response: res } = await fetchApi(`/api/users/${resetTarget.id}`, {
+          method: 'PATCH',
+          headers: authHeaders,
+          body: JSON.stringify({ newPassword }),
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          return;
+        }
+        const json = await readJsonSafely<{ ok: boolean; error?: string }>(res);
+        if (!res.ok || !json.ok) throw new Error(json.error || 'Gagal mengatur ulang password.');
       }
-      const json = await readJsonSafely<{ ok: boolean; error?: string }>(res);
-      if (!res.ok || !json.ok) throw new Error(json.error || 'Gagal mengatur ulang password.');
       setNotice(`Password akun "${resetTarget.username}" berhasil diperbarui.`);
       setResetTarget(null);
       setNewPassword('');
@@ -161,19 +246,39 @@ export function UsersView({
     setError(null);
     setNotice(null);
     try {
-      const res = await fetch(`/api/users/${deleteTarget.id}`, {
-        method: 'DELETE',
-        headers: authHeaders,
-      });
-      if (res.status === 401) {
-        onUnauthorized();
-        return;
+      if (authBackend === 'gas') {
+        const json = await callGasAction<{
+          ok: boolean;
+          users?: Partial<AuthUser>[];
+          error?: string;
+        }>(gasAuthUrl, { action: 'deleteUser', token: authToken, username: deleteTarget.username });
+        if (!json.ok) {
+          if (/sesi/i.test(json.error || '')) {
+            onUnauthorized();
+            return;
+          }
+          throw new Error(json.error || 'Gagal menghapus pengguna.');
+        }
+        if (Array.isArray(json.users)) {
+          setUsers(json.users.map(normalizeGasUser));
+        } else {
+          await fetchUsers();
+        }
+      } else {
+        const { response: res } = await fetchApi(`/api/users/${deleteTarget.id}`, {
+          method: 'DELETE',
+          headers: authHeaders,
+        });
+        if (res.status === 401) {
+          onUnauthorized();
+          return;
+        }
+        const json = await readJsonSafely<{ ok: boolean; error?: string }>(res);
+        if (!res.ok || !json.ok) throw new Error(json.error || 'Gagal menghapus pengguna.');
+        await fetchUsers();
       }
-      const json = await readJsonSafely<{ ok: boolean; error?: string }>(res);
-      if (!res.ok || !json.ok) throw new Error(json.error || 'Gagal menghapus pengguna.');
       setNotice(`Akun "${deleteTarget.username}" berhasil dihapus.`);
       setDeleteTarget(null);
-      await fetchUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menghapus pengguna.');
     }
