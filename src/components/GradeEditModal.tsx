@@ -110,15 +110,15 @@ export function GradeEditModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 no-print">
+    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4 no-print">
       <div className="absolute inset-0 bg-slate-900/40" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-2xl bg-white border border-slate-200 rounded-lg max-h-[90vh] flex flex-col">
-        <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4">
-          <div>
+      <div className="relative z-10 w-full max-w-2xl bg-white border border-slate-200 rounded-t-xl sm:rounded-lg max-h-[92dvh] flex flex-col">
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4">
+          <div className="min-w-0">
             <p className="text-xs font-mono text-slate-500">
               Input / Ubah Nilai · Semester {ROMAN_SEMESTER[semester]}
             </p>
-            <h3 className="text-base font-semibold text-slate-900 mt-0.5">{student.nama}</h3>
+            <h3 className="text-base font-semibold text-slate-900 mt-0.5 truncate">{student.nama}</h3>
             <p className="text-xs text-slate-500 font-mono mt-0.5">
               NIS {student.nis} · {student.kelas}
             </p>
@@ -132,7 +132,7 @@ export function GradeEditModal({
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto space-y-5 flex-1">
+        <div className="p-4 sm:p-6 overflow-y-auto space-y-5 flex-1">
           {error && (
             <div className="flex items-start gap-2.5 p-3 border border-rose-200 bg-rose-50 text-rose-800 rounded-md text-xs">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -277,7 +277,7 @@ export function GradeEditModal({
           )}
         </div>
 
-        <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 py-3.5 border-t border-slate-200 bg-slate-50/70 pb-safe flex flex-wrap items-center justify-between gap-2.5">
           <button
             type="button"
             onClick={onClose}
@@ -285,7 +285,7 @@ export function GradeEditModal({
           >
             Batal
           </button>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
               disabled={saving}

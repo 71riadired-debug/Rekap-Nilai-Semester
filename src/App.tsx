@@ -188,7 +188,7 @@ export default function App() {
   }, []);
 
   const handleLogout = async () => {
-    if (authToken) {
+    if (authToken && authBackend !== 'preview') {
       if (authBackend === 'gas' && gasAuthUrl) {
         await callGasAction(gasAuthUrl, { action: 'logout', token: authToken }).catch(() => {});
       } else {
@@ -206,6 +206,24 @@ export default function App() {
     setEditTarget(null);
     setSyncError(null);
     setSyncSuccess(null);
+  };
+
+  const handleEnterPreview = () => {
+    if (!serverApiUnavailable) return;
+    setAuthUser({
+      id: 'preview-local',
+      username: 'pratinjau',
+      nama: 'Mode Pratinjau',
+      role: 'admin',
+      kelasAjar: '*',
+      mapelAjar: '*',
+      aktif: true,
+      createdAt: new Date().toISOString(),
+      source: 'store',
+    });
+    setAuthToken('preview-local');
+    setAuthBackend('preview');
+    setView('script');
   };
 
   const handleAuthenticated = (
@@ -799,13 +817,17 @@ export default function App() {
     setEditTarget({ nis, semester: activeSemester });
   };
 
+  const isPreviewMode = authBackend === 'preview';
   const canSyncWriteBack =
+    !isPreviewMode &&
     Boolean(config.gasUrl.trim()) &&
     config.gasUrl.includes('script.google.com') &&
     (authBackend === 'gas' || config.enableWriteBack);
 
   const isAdmin = authUser?.role === 'admin';
-  const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
+  const visibleNavItems = NAV_ITEMS.filter(
+    (item) => (!item.adminOnly || isAdmin) && !(isPreviewMode && item.id === 'users')
+  );
 
   const navigate = (target: AppView) => {
     const item = NAV_ITEMS.find((n) => n.id === target);
@@ -829,10 +851,13 @@ export default function App() {
         envAdminConfigured={envAdminConfigured}
         serverApiUnavailable={serverApiUnavailable}
         defaultGasUrl={config.gasUrl}
+        config={config}
+        subjects={db.subjects}
         schoolName={config.namaSekolah}
         logoUrl={config.logoUrl}
         statusError={authStatusError}
         onRetryStatus={checkAuthStatus}
+        onEnterPreview={serverApiUnavailable ? handleEnterPreview : undefined}
         onAuthenticated={handleAuthenticated}
       />
     );
@@ -924,60 +949,62 @@ export default function App() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 flex flex-col pb-16 lg:pb-0">
         {/* Top Bar Contract (single row, breadcrumb + 1 primary action) */}
-        <header className="no-print sticky top-0 z-10 h-14 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="no-print sticky top-0 z-10 h-14 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
-              className="p-1.5 -ml-1.5 text-slate-600 hover:text-slate-900 lg:hidden"
+              className="p-2 -ml-1 text-slate-600 hover:text-slate-900 lg:hidden shrink-0"
               aria-label="Buka menu navigasi"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0 flex items-center gap-2 text-sm">
-              <span className="hidden sm:inline text-slate-400 truncate max-w-[180px]">
+              <span className="hidden md:inline text-slate-400 truncate max-w-[180px]">
                 {config.namaSekolah}
               </span>
-              <span className="hidden sm:inline text-slate-300" aria-hidden="true">
+              <span className="hidden md:inline text-slate-300" aria-hidden="true">
                 /
               </span>
-              <h1 className="font-semibold text-slate-900 truncate whitespace-nowrap">
+              <h1 className="font-semibold text-[13px] sm:text-sm text-slate-900 truncate whitespace-nowrap">
                 {VIEW_TITLES[view]}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {isAdmin ? (
               config.gasUrl.trim() ? (
                 <button
                   onClick={() => handleFetchAppsScript(config.gasUrl.trim())}
                   disabled={syncing}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                  {syncing ? 'Sinkron...' : 'Sinkron Sheet'}
+                  <span className="hidden sm:inline">{syncing ? 'Sinkron...' : 'Sinkron Sheet'}</span>
+                  <span className="sm:hidden">{syncing ? '...' : 'Sinkron'}</span>
                 </button>
               ) : (
                 <button
                   onClick={() => navigate('connection')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
                 >
                   <Link2 className="w-3.5 h-3.5" />
-                  Hubungkan Sheet
+                  <span className="hidden sm:inline">Hubungkan Sheet</span>
+                  <span className="sm:hidden">Sheet</span>
                 </button>
               )
             ) : (
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 {authBackend === 'gas' && config.gasUrl.trim() && (
                   <button
                     onClick={() => handleFetchAppsScript(config.gasUrl.trim())}
                     disabled={syncing}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                    {syncing ? 'Sinkron...' : 'Sinkron'}
+                    <span className="hidden sm:inline">{syncing ? 'Sinkron...' : 'Sinkron'}</span>
                   </button>
                 )}
                 <button
@@ -988,10 +1015,11 @@ export default function App() {
                       navigate('semester');
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
-                  Input Nilai
+                  <span className="hidden sm:inline">Input Nilai</span>
+                  <span className="sm:hidden">Input</span>
                 </button>
               </div>
             )}
@@ -1039,6 +1067,26 @@ export default function App() {
                 className="text-rose-700 hover:text-rose-950 p-0.5"
               >
                 <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Preview-only offline banner */}
+          {isPreviewMode && (
+            <div className="no-print bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900">
+              <div>
+                <span className="font-semibold">Mode Pratinjau Offline:</span> Anda dapat melihat
+                struktur, menyalin <code className="font-mono">Code.gs</code>, dan menguji input
+                nilai lokal. Masuk lewat Google Apps Script (<code className="font-mono">/exec</code>
+                ) untuk login Admin/Guru & sinkronisasi Sheet.
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-950 bg-white border border-amber-300 rounded-md hover:bg-amber-100 whitespace-nowrap shrink-0"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                Hubungkan & Login
               </button>
             </div>
           )}
@@ -1155,49 +1203,49 @@ export default function App() {
               )}
 
               {/* 4-column flat KPI strip */}
-              <section className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-                <div className="p-5">
+              <section className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-slate-200 border border-slate-200 rounded-lg overflow-hidden">
+                <div className="p-4 sm:p-5 bg-white">
                   <div className="text-xs text-slate-500">Total Siswa Terdata</div>
-                  <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1.5">
+                  <div className="text-xl sm:text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1.5">
                     {kpiStats.totalStudents > 0 ? kpiStats.totalStudents : '—'}
                   </div>
-                  <div className="text-xs text-slate-400 mt-1">
+                  <div className="text-[11px] sm:text-xs text-slate-400 mt-1">
                     {classOptions.length > 0 ? `${classOptions.length} rombongan belajar` : 'Menunggu data Sheet'}
                   </div>
                 </div>
-                <div className="p-5">
+                <div className="p-4 sm:p-5 bg-white">
                   <div className="text-xs text-slate-500">Rata-rata Kumulatif (I–VI)</div>
-                  <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1.5">
+                  <div className="text-xl sm:text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1.5">
                     {formatScore(kpiStats.avgAll)}
                   </div>
-                  <div className="text-xs text-slate-400 mt-1">
+                  <div className="text-[11px] sm:text-xs text-slate-400 mt-1">
                     Batas KKM: {config.kkm}
                   </div>
                 </div>
-                <div className="p-5">
+                <div className="p-4 sm:p-5 bg-white">
                   <div className="text-xs text-slate-500">Ketuntasan Seluruh Mapel</div>
-                  <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1.5">
+                  <div className="text-xl sm:text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1.5">
                     {kpiStats.passRate !== null ? `${kpiStats.passRate.toFixed(0)}%` : '—'}
                   </div>
-                  <div className="text-xs text-slate-400 mt-1 font-mono tabular-nums">
+                  <div className="text-[11px] sm:text-xs text-slate-400 mt-1 font-mono tabular-nums">
                     {kpiStats.withScoresCount > 0
                       ? `${kpiStats.passed} dari ${kpiStats.withScoresCount} siswa tuntas`
                       : 'Belum ada nilai masuk'}
                   </div>
                 </div>
-                <div className="p-5">
+                <div className="p-4 sm:p-5 bg-white">
                   <div className="text-xs text-slate-500">Rata-rata Tertinggi</div>
-                  <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1.5">
+                  <div className="text-xl sm:text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1.5">
                     {kpiStats.topStudent ? formatScore(kpiStats.topStudent.cumulativeAverage) : '—'}
                   </div>
-                  <div className="text-xs text-slate-500 truncate mt-1">
+                  <div className="text-[11px] sm:text-xs text-slate-500 truncate mt-1">
                     {kpiStats.topStudent ? kpiStats.topStudent.student.nama : 'Peringkat #1 belum tersedia'}
                   </div>
                 </div>
               </section>
 
               {/* Trend Chart */}
-              <section className="bg-white border border-slate-200 rounded-lg p-6">
+              <section className="bg-white border border-slate-200 rounded-lg p-4 sm:p-6">
                 <TrendChart
                   data={semesterTrend}
                   kkm={config.kkm}
@@ -1211,9 +1259,9 @@ export default function App() {
               {/* Master Table */}
               <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 {/* Table toolbar */}
-                <div className="no-print px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
-                    <div className="relative flex-1 max-w-xs">
+                <div className="no-print px-4 sm:px-5 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 flex-1">
+                    <div className="relative col-span-2 sm:flex-1 sm:max-w-xs min-w-0">
                       <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
@@ -1518,10 +1566,10 @@ export default function App() {
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
-                        <th className="py-2.5 px-3 whitespace-nowrap w-[92px] min-w-[92px] sticky left-0 z-10 bg-slate-50">
+                        <th className="py-2.5 px-3 whitespace-nowrap w-[92px] min-w-[92px] md:sticky md:left-0 md:z-10 bg-slate-50">
                           NIS
                         </th>
-                        <th className="py-2.5 px-3 min-w-[180px] sticky left-[92px] z-10 bg-slate-50">
+                        <th className="py-2.5 px-3 min-w-[160px] sm:min-w-[180px] sm:sticky sm:left-0 md:left-[92px] sm:z-10 bg-slate-50">
                           Nama Siswa
                         </th>
                         {activeSubjects.map((s) => (
@@ -1555,10 +1603,10 @@ export default function App() {
                       ) : (
                         filteredSemesterRows.map((row) => (
                           <tr key={row.student.nis} className="hover:bg-slate-50/80">
-                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-500 whitespace-nowrap w-[92px] min-w-[92px] sticky left-0 bg-white">
+                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-500 whitespace-nowrap w-[92px] min-w-[92px] md:sticky md:left-0 bg-white">
                               {row.student.nis}
                             </td>
-                            <td className="py-2.5 px-3 font-medium text-slate-900 whitespace-nowrap sticky left-[92px] bg-white">
+                            <td className="py-2.5 px-3 font-medium text-slate-900 whitespace-nowrap sm:sticky sm:left-0 md:left-[92px] bg-white">
                               <button
                                 onClick={() => setSelectedStudentNis(row.student.nis)}
                                 className="hover:text-sky-700 hover:underline text-left"
@@ -1723,10 +1771,10 @@ export default function App() {
           )}
 
           {/* VIEW 6: KELOLA PENGGUNA ADMIN & GURU (Admin Only) */}
-          {view === 'users' && isAdmin && (
+          {view === 'users' && isAdmin && !isPreviewMode && (
             <UsersView
               authToken={authToken}
-              authBackend={authBackend}
+              authBackend={authBackend === 'gas' ? 'gas' : 'server'}
               gasAuthUrl={gasAuthUrl || config.gasUrl}
               currentUser={authUser}
               classOptions={classOptions}
@@ -1735,7 +1783,64 @@ export default function App() {
             />
           )}
         </main>
+
+        <footer className="border-t border-slate-200 bg-white px-4 sm:px-6 lg:px-8 py-4 text-center">
+          <p className="text-xs font-medium text-slate-500">@Riadi, S.Pd, CHT, CT, CP</p>
+        </footer>
       </div>
+
+      {/* Mobile bottom navigation bar */}
+      <nav
+        aria-label="Navigasi seluler"
+        className="no-print lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-sm border-t border-slate-200 pb-safe"
+      >
+        <div className="grid grid-cols-4 h-14">
+          <button
+            type="button"
+            onClick={() => navigate('rekap')}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+              view === 'rekap' ? 'text-sky-700' : 'text-slate-500'
+            }`}
+          >
+            <LayoutDashboard className="w-4 h-4" />
+            <span>Rekap</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('semester')}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+              view === 'semester' ? 'text-sky-700' : 'text-slate-500'
+            }`}
+          >
+            <Table2 className="w-4 h-4" />
+            <span>Semester</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (db.students.length === 0) {
+                openAddStudentModal();
+              } else {
+                navigate('semester');
+              }
+            }}
+            className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-slate-500 hover:text-slate-900"
+          >
+            <Edit3 className="w-4 h-4" />
+            <span>Input</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
+              view !== 'rekap' && view !== 'semester' ? 'text-sky-700' : 'text-slate-500'
+            }`}
+          >
+            <Menu className="w-4 h-4" />
+            <span>Menu</span>
+          </button>
+        </div>
+      </nav>
 
       {/* Student Transcript Slide-Over Drawer */}
       <StudentDrawer

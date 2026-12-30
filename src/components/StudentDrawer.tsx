@@ -59,25 +59,25 @@ export function StudentDrawer({
       />
       <aside className="relative z-10 w-full max-w-3xl bg-white h-full overflow-y-auto border-l border-slate-200 flex flex-col">
         {/* Header */}
-        <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-6 py-4 flex items-start justify-between gap-4">
+        <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 sm:px-6 py-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-xs text-slate-500 font-mono">
               Transkrip Nilai Semester I–VI
             </p>
-            <h2 className="text-lg font-semibold text-slate-900 truncate mt-0.5">
+            <h2 className="text-base sm:text-lg font-semibold text-slate-900 truncate mt-0.5">
               {student.nama}
             </h2>
-            <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
+            <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums break-words">
               NIS {student.nis} · NISN {student.nisn || '—'} · {student.kelas} · {student.jenisKelamin === 'P' ? 'Perempuan' : 'Laki-laki'}
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
-              Cetak
+              <span className="hidden sm:inline">Cetak</span>
             </button>
             <button
               onClick={onClose}
@@ -90,28 +90,28 @@ export function StudentDrawer({
         </div>
 
         {/* Body */}
-        <div className="p-6 space-y-6 flex-1">
+        <div className="p-4 sm:p-6 space-y-6 flex-1">
           {/* Summary metrics row */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 border border-slate-200 rounded-lg divide-y sm:divide-y-0 sm:divide-x divide-slate-200 bg-slate-50/60">
-            <div className="p-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-slate-200 border border-slate-200 rounded-lg overflow-hidden">
+            <div className="p-3.5 sm:p-4 bg-slate-50/80">
               <div className="text-xs text-slate-500">Rata-rata Akhir</div>
               <div className="text-xl font-semibold text-slate-900 font-mono tabular-nums mt-1">
                 {formatScore(summary.cumulativeAverage)}
               </div>
             </div>
-            <div className="p-4">
+            <div className="p-3.5 sm:p-4 bg-slate-50/80">
               <div className="text-xs text-slate-500">Peringkat</div>
               <div className="text-xl font-semibold text-slate-900 font-mono tabular-nums mt-1">
                 {summary.rank ? `#${summary.rank}` : '—'}
               </div>
             </div>
-            <div className="p-4">
+            <div className="p-3.5 sm:p-4 bg-slate-50/80">
               <div className="text-xs text-slate-500">Predikat</div>
               <div className={`text-sm font-semibold mt-2 ${summary.predicate.textClass}`}>
                 {summary.predicate.code} · {summary.predicate.label}
               </div>
             </div>
-            <div className="p-4">
+            <div className="p-3.5 sm:p-4 bg-slate-50/80">
               <div className="text-xs text-slate-500">Total Absensi (S/I/A)</div>
               <div className="text-sm font-semibold text-slate-900 font-mono tabular-nums mt-2">
                 {attendanceTotals.sakit} / {attendanceTotals.izin} / {attendanceTotals.alfa}
@@ -142,7 +142,7 @@ export function StudentDrawer({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-600">
-                    <th className="py-2.5 px-3 sticky left-0 bg-slate-50">Mata Pelajaran</th>
+                    <th className="py-2.5 px-3 sm:sticky sm:left-0 bg-slate-50 min-w-[140px]">Mata Pelajaran</th>
                     {SEMESTER_NUMBERS.map((sem) => (
                       <th key={sem} className="py-2.5 px-2.5 text-right whitespace-nowrap">
                         <button
@@ -172,7 +172,7 @@ export function StudentDrawer({
 
                     return (
                       <tr key={subj.kode} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-3 sticky left-0 bg-white">
+                        <td className="py-2.5 px-3 sm:sticky sm:left-0 bg-white">
                           <div className="font-medium text-slate-900 text-[13px]">{subj.nama}</div>
                           <div className="text-xs text-slate-400 font-mono">
                             {subj.kode} · KKM {subj.kkm}

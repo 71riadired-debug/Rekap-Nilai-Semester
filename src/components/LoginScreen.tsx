@@ -1,6 +1,20 @@
-import { useEffect, useState } from 'react';
-import { Eye, EyeOff, AlertCircle, ShieldCheck, RefreshCw, Link2 } from 'lucide-react';
-import type { AuthUser } from '../types/grades';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  Code2,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  Link2,
+  RefreshCw,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import type { AuthUser, SchoolConfig, Subject } from '../types/grades';
+import { generateAppsScriptCode } from '../utils/appsScriptGenerator';
+import { downloadTextFile } from '../utils/gradeCalculations';
 import {
   callGasAction,
   fetchApi,
@@ -10,17 +24,20 @@ import {
 } from '../utils/safeFetch';
 import { SchoolLogo } from './SchoolLogo';
 
-export type AuthBackendMode = 'server' | 'gas';
+export type AuthBackendMode = 'server' | 'gas' | 'preview';
 
 interface LoginScreenProps {
   initialized: boolean;
   envAdminConfigured: boolean;
   serverApiUnavailable?: boolean;
   defaultGasUrl?: string;
+  config: SchoolConfig;
+  subjects: Subject[];
   schoolName: string;
   logoUrl?: string;
   statusError?: string | null;
   onRetryStatus?: () => void;
+  onEnterPreview?: () => void;
   onAuthenticated: (
     user: AuthUser,
     token: string,
@@ -34,13 +51,16 @@ export function LoginScreen({
   envAdminConfigured,
   serverApiUnavailable = false,
   defaultGasUrl = '',
+  config,
+  subjects,
   schoolName,
   logoUrl,
   statusError,
   onRetryStatus,
+  onEnterPreview,
   onAuthenticated,
 }: LoginScreenProps) {
-  const [backend, setBackend] = useState<AuthBackendMode>(
+  const [backend, setBackend] = useState<'server' | 'gas'>(
     serverApiUnavailable ? 'gas' : 'server'
   );
   const [mode, setMode] = useState<'login' | 'setup'>(initialized ? 'login' : 'setup');
@@ -51,6 +71,10 @@ export function LoginScreen({
   const [gasInitialized, setGasInitialized] = useState<boolean | null>(null);
   const [gasInfo, setGasInfo] = useState<string | null>(null);
 
+  // Built-in Code.gs helper modal (so users can grab Code.gs before logging in)
+  const [showScriptModal, setShowScriptModal] = useState(false);
+  const [scriptCopied, setScriptCopied] = useState(false);
+
   const [username, setUsername] = useState('');
   const [nama, setNama] = useState('');
   const [password, setPassword] = useState('');
@@ -58,6 +82,11 @@ export function LoginScreen({
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const gasScriptCode = useMemo(
+    () => (showScriptModal ? generateAppsScriptCode(config, subjects) : ''),
+    [showScriptModal, config, subjects]
+  );
 
   useEffect(() => {
     if (serverApiUnavailable) {
@@ -85,6 +114,16 @@ export function LoginScreen({
       : gasInitialized === false
         ? 'setup'
         : mode;
+
+  const handleCopyScript = async () => {
+    try {
+      await navigator.clipboard.writeText(gasScriptCode);
+      setScriptCopied(true);
+      setTimeout(() => setScriptCopied(false), 2000);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
 
   const handleCheckGasStatus = async () => {
     setError(null);
@@ -186,7 +225,7 @@ export function LoginScreen({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
+    <div className="min-h-[100dvh] bg-slate-50 flex flex-col items-center justify-center p-4 pb-safe">
       <div className="w-full max-w-md space-y-6">
         {/* Brand header */}
         <div className="text-center space-y-2.5">
@@ -200,23 +239,9 @@ export function LoginScreen({
         </div>
 
         {/* Auth Card */}
-        <div className="bg-white border border-slate-200 rounded-lg p-6 sm:p-7 space-y-5">
+        <div className="bg-white border border-slate-200 rounded-lg p-5 sm:p-7 space-y-5">
           {/* Backend selector */}
           <div className="flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs font-medium">
-            <button
-              type="button"
-              onClick={() => {
-                setBackend('server');
-                setError(null);
-              }}
-              className={`flex-1 py-1.5 px-2 rounded transition-colors ${
-                backend === 'server'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-700'
-              }`}
-            >
-              Server Aplikasi
-            </button>
             <button
               type="button"
               onClick={() => {
@@ -230,6 +255,20 @@ export function LoginScreen({
               }`}
             >
               Google Apps Script
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBackend('server');
+                setError(null);
+              }}
+              className={`flex-1 py-1.5 px-2 rounded transition-colors ${
+                backend === 'server'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              Server Aplikasi
             </button>
           </div>
 
@@ -252,7 +291,7 @@ export function LoginScreen({
               <h2 className="text-base font-semibold text-slate-900">Masuk ke Sistem</h2>
               <p className="text-xs text-slate-500">
                 {backend === 'gas'
-                  ? 'Masuk menggunakan akun yang tersimpan di tab Pengguna Google Sheet Anda.'
+                  ? 'Masuk menggunakan akun pada tab Pengguna Google Sheet Anda.'
                   : 'Gunakan akun Administrator atau Guru yang telah terdaftar.'}
               </p>
             </div>
@@ -272,7 +311,7 @@ export function LoginScreen({
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-amber-900 bg-white border border-amber-300 rounded hover:bg-amber-100 transition-colors"
                   >
                     <RefreshCw className="w-3 h-3" />
-                    Muat Ulang Status
+                    Cek Ulang Server
                   </button>
                 )}
                 <button
@@ -284,17 +323,38 @@ export function LoginScreen({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-sky-900 bg-white border border-sky-300 rounded hover:bg-sky-50 transition-colors"
                 >
                   <Link2 className="w-3 h-3" />
-                  Masuk via Apps Script
+                  Gunakan Apps Script
                 </button>
               </div>
             </div>
           )}
 
           {backend === 'gas' && serverApiUnavailable && !gasInfo && (
-            <div className="p-3 border border-sky-200 bg-sky-50 text-sky-900 rounded-md text-xs leading-relaxed">
-              Layanan server internal tidak aktif di alamat ini, jadi Anda dapat masuk langsung
-              melalui URL Web App <strong>Google Apps Script (/exec)</strong> yang terhubung ke
-              Google Sheet Anda.
+            <div className="p-3.5 border border-sky-200 bg-sky-50 text-sky-900 rounded-md text-xs space-y-2.5">
+              <div className="font-semibold">Mode Koneksi Google Apps Script</div>
+              <p className="leading-relaxed text-sky-800">
+                Tempel URL Web App <code className="font-mono">/exec</code> Anda untuk login
+                Admin/Guru langsung ke Google Sheet. Belum punya URL-nya?
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowScriptModal(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-white bg-sky-800 rounded hover:bg-sky-900 transition-colors"
+                >
+                  <Code2 className="w-3.5 h-3.5" />
+                  Salin Kode Code.gs
+                </button>
+                {onEnterPreview && (
+                  <button
+                    type="button"
+                    onClick={onEnterPreview}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-sky-900 bg-white border border-sky-300 rounded hover:bg-sky-100 transition-colors"
+                  >
+                    Buka Dasbor Pratinjau
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -331,16 +391,27 @@ export function LoginScreen({
                     className="mt-1 w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-md focus:ring-2 focus:ring-sky-600/20"
                   />
                 </label>
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <button
-                    type="button"
-                    disabled={gasChecking || !gasUrl.trim()}
-                    onClick={handleCheckGasStatus}
-                    className="inline-flex items-center gap-1 font-medium text-sky-700 hover:underline disabled:opacity-50"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${gasChecking ? 'animate-spin' : ''}`} />
-                    {gasChecking ? 'Memeriksa...' : 'Cek Status Sheet'}
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={gasChecking || !gasUrl.trim()}
+                      onClick={handleCheckGasStatus}
+                      className="inline-flex items-center gap-1 font-medium text-sky-700 hover:underline disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${gasChecking ? 'animate-spin' : ''}`} />
+                      {gasChecking ? 'Memeriksa...' : 'Cek Status Sheet'}
+                    </button>
+                    {!serverApiUnavailable && (
+                      <button
+                        type="button"
+                        onClick={() => setShowScriptModal(true)}
+                        className="text-slate-500 hover:text-slate-800 hover:underline"
+                      >
+                        Kode Code.gs
+                      </button>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => setMode((m) => (m === 'login' ? 'setup' : 'login'))}
@@ -461,7 +532,103 @@ export function LoginScreen({
           Kata sandi disimpan terenkripsi dengan salt dan sesi diamankan menggunakan token bertanda
           tangan.
         </p>
+
+        <footer className="pt-2 text-center">
+          <p className="text-xs font-medium text-slate-500">@Riadi, S.Pd, CHT, CT, CP</p>
+        </footer>
       </div>
+
+      {/* Inline Code.gs setup modal */}
+      {showScriptModal && (
+        <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className="absolute inset-0 bg-slate-900/50"
+            onClick={() => setShowScriptModal(false)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 w-full max-w-3xl bg-white border border-slate-200 rounded-t-xl sm:rounded-lg max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Panduan Cepat & Kode Code.gs
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Disesuaikan otomatis untuk {schoolName} ({subjects.filter((s) => s.aktif).length}{' '}
+                  mapel aktif).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowScriptModal(false)}
+                className="p-1.5 text-slate-500 hover:text-slate-900 rounded"
+                aria-label="Tutup modal kode Apps Script"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1 text-xs">
+              <ol className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-slate-600">
+                <li className="p-3 rounded-md bg-slate-50 border border-slate-200">
+                  <div className="font-semibold text-slate-900">1. Tempel Code.gs</div>
+                  <p className="mt-1 leading-relaxed">
+                    Buka Google Sheet baru → <strong>Ekstensi</strong> →{' '}
+                    <strong>Apps Script</strong>, lalu tempel kode di bawah.
+                  </p>
+                </li>
+                <li className="p-3 rounded-md bg-slate-50 border border-slate-200">
+                  <div className="font-semibold text-slate-900">2. Jalankan Setup</div>
+                  <p className="mt-1 leading-relaxed">
+                    Pilih fungsi <code className="font-mono">setupStrukturSheet</code> lalu klik{' '}
+                    <strong>Jalankan</strong> 1 kali.
+                  </p>
+                </li>
+                <li className="p-3 rounded-md bg-slate-50 border border-slate-200">
+                  <div className="font-semibold text-slate-900">3. Deploy Web App</div>
+                  <p className="mt-1 leading-relaxed">
+                    Klik <strong>Terapkan</strong> → <strong>Aplikasi Web</strong>, atur akses{' '}
+                    <strong>Siapa saja</strong>, lalu salin URL <code className="font-mono">/exec</code>.
+                  </p>
+                </li>
+              </ol>
+
+              <div className="bg-slate-950 border border-slate-800 rounded-lg overflow-hidden">
+                <div className="px-3.5 py-2.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] text-slate-300">
+                    Code.gs · {gasScriptCode.split('\n').length} baris
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyScript}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-slate-100 bg-slate-800 border border-slate-700 rounded hover:bg-slate-700"
+                    >
+                      {scriptCopied ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {scriptCopied ? 'Tersalin' : 'Salin'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadTextFile('Code.gs', gasScriptCode, 'text/plain;charset=utf-8;')
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-slate-950 bg-white rounded hover:bg-slate-100"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Unduh
+                    </button>
+                  </div>
+                </div>
+                <pre className="p-3.5 overflow-x-auto max-h-72 text-[11px] leading-relaxed font-mono text-slate-200 select-all">
+                  <code>{gasScriptCode}</code>
+                </pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
