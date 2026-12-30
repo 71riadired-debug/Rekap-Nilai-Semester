@@ -54,6 +54,7 @@ import { ConnectionView } from './components/ConnectionView';
 import { LoginScreen } from './components/LoginScreen';
 import { UsersView } from './components/UsersView';
 import { SubjectManager } from './components/SubjectManager';
+import { readJsonSafely } from './utils/safeFetch';
 
 const STORAGE_CONFIG_KEY = 'rekap_nilai_config_v1';
 const STORAGE_SUBJECTS_KEY = 'rekap_nilai_subjects_v1';
@@ -104,6 +105,7 @@ export default function App() {
   const [authChecking, setAuthChecking] = useState(true);
   const [authInitialized, setAuthInitialized] = useState(true);
   const [envAdminConfigured, setEnvAdminConfigured] = useState(false);
+  const [authStatusError, setAuthStatusError] = useState<string | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
 
@@ -142,25 +144,35 @@ export default function App() {
   const [addStudentError, setAddStudentError] = useState<string | null>(null);
 
   // Check auth bootstrap status on initial load
+  const checkAuthStatus = async () => {
+    setAuthChecking(true);
+    setAuthStatusError(null);
+    try {
+      const res = await fetch('/api/auth/status');
+      const json = await readJsonSafely<{
+        ok?: boolean;
+        initialized?: boolean;
+        envAdminConfigured?: boolean;
+        error?: string;
+      }>(res);
+      if (!res.ok || json.ok === false) {
+        throw new Error(json.error || 'Gagal memeriksa status akun server.');
+      }
+      setAuthInitialized(Boolean(json.initialized));
+      setEnvAdminConfigured(Boolean(json.envAdminConfigured));
+    } catch (err) {
+      setAuthStatusError(
+        err instanceof Error
+          ? err.message
+          : 'Tidak dapat terhubung ke layanan login server.'
+      );
+    } finally {
+      setAuthChecking(false);
+    }
+  };
+
   useEffect(() => {
-    let active = true;
-    fetch('/api/auth/status')
-      .then((res) => res.json())
-      .then((json: { ok?: boolean; initialized?: boolean; envAdminConfigured?: boolean }) => {
-        if (!active) return;
-        setAuthInitialized(Boolean(json.initialized));
-        setEnvAdminConfigured(Boolean(json.envAdminConfigured));
-      })
-      .catch(() => {
-        if (!active) return;
-        setAuthInitialized(true);
-      })
-      .finally(() => {
-        if (active) setAuthChecking(false);
-      });
-    return () => {
-      active = false;
-    };
+    checkAuthStatus();
   }, []);
 
   const handleLogout = async () => {
@@ -434,12 +446,12 @@ export default function App() {
         handleUnauthorized();
         return;
       }
-      const result = (await response.json()) as {
+      const result = await readJsonSafely<{
         ok: boolean;
         format?: 'json' | 'csv';
         data?: unknown;
         error?: string;
-      };
+      }>(response);
       if (!response.ok || !result.ok) {
         throw new Error(result.error || 'Gagal terhubung ke Google Apps Script.');
       }
@@ -484,11 +496,11 @@ export default function App() {
         handleUnauthorized();
         return;
       }
-      const result = (await response.json()) as {
+      const result = await readJsonSafely<{
         ok: boolean;
         data?: string;
         error?: string;
-      };
+      }>(response);
       if (!response.ok || !result.ok || typeof result.data !== 'string') {
         throw new Error(result.error || 'Gagal mengambil CSV dari Google Sheet.');
       }
@@ -562,7 +574,7 @@ export default function App() {
         handleUnauthorized();
         throw new Error('Sesi berakhir. Silakan masuk kembali.');
       }
-      const result = (await resp.json()) as { ok: boolean; error?: string };
+      const result = await readJsonSafely<{ ok: boolean; error?: string }>(resp);
       if (!resp.ok || !result.ok) {
         throw new Error(result.error || 'Gagal memperbarui Google Sheet melalui Apps Script.');
       }
@@ -612,8 +624,14 @@ export default function App() {
         return;
       }
       if (!response.ok) {
-        const errBody = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(errBody?.error || 'Gagal membuat file Excel (.xlsx).');
+        let errorMsg = 'Gagal membuat file Excel (.xlsx).';
+        try {
+          const errBody = await readJsonSafely<{ error?: string }>(response);
+          if (errBody?.error) errorMsg = errBody.error;
+        } catch (parseErr) {
+          if (parseErr instanceof Error) errorMsg = parseErr.message;
+        }
+        throw new Error(errorMsg);
       }
       const blob = await response.blob();
       const filename = includeData
@@ -701,6 +719,8 @@ export default function App() {
         initialized={authInitialized}
         envAdminConfigured={envAdminConfigured}
         schoolName={config.namaSekolah}
+        statusError={authStatusError}
+        onRetryStatus={checkAuthStatus}
         onAuthenticated={handleAuthenticated}
       />
     );

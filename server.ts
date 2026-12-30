@@ -84,6 +84,23 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
 
   app.use(express.json({ limit: '2mb' }));
+  app.use(
+    (
+      err: { status?: number; type?: string },
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (req.path.startsWith('/api') && err && (err.type === 'entity.parse.failed' || err.status === 400)) {
+        res.status(400).json({
+          ok: false,
+          error: 'Format data permintaan (JSON) tidak valid.',
+        });
+        return;
+      }
+      next(err);
+    }
+  );
 
   // Health check
   app.get('/api/health', (_req, res) => {
@@ -389,6 +406,32 @@ async function startServer() {
       res.status(400).json({ ok: false, error: message });
     }
   });
+
+  // Ensure unmatched /api routes always return JSON instead of SPA index.html
+  app.use('/api', (_req, res) => {
+    res.status(404).json({
+      ok: false,
+      error: 'Endpoint API tidak ditemukan.',
+    });
+  });
+
+  app.use(
+    (
+      err: unknown,
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (req.path.startsWith('/api')) {
+        res.status(500).json({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Terjadi kesalahan pada server.',
+        });
+        return;
+      }
+      next(err);
+    }
+  );
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

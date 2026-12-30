@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, Trash2, KeyRound, AlertCircle, CheckCircle2 } from 'lucide-react';
 import type { AuthUser, UserRole } from '../types/grades';
+import { readJsonSafely } from '../utils/safeFetch';
 
 interface UsersViewProps {
   authToken: string;
@@ -52,7 +53,7 @@ export function UsersView({
         onUnauthorized();
         return;
       }
-      const json = (await res.json()) as { ok: boolean; users?: AuthUser[]; error?: string };
+      const json = await readJsonSafely<{ ok: boolean; users?: AuthUser[]; error?: string }>(res);
       if (!res.ok || !json.ok || !json.users) {
         throw new Error(json.error || 'Gagal memuat daftar pengguna.');
       }
@@ -90,7 +91,7 @@ export function UsersView({
         onUnauthorized();
         return;
       }
-      const json = (await res.json()) as { ok: boolean; user?: AuthUser; error?: string };
+      const json = await readJsonSafely<{ ok: boolean; user?: AuthUser; error?: string }>(res);
       if (!res.ok || !json.ok) {
         throw new Error(json.error || 'Gagal menambah pengguna.');
       }
@@ -122,7 +123,7 @@ export function UsersView({
         onUnauthorized();
         return;
       }
-      const json = (await res.json()) as { ok: boolean; error?: string };
+      const json = await readJsonSafely<{ ok: boolean; error?: string }>(res);
       if (!res.ok || !json.ok) throw new Error(json.error || 'Gagal mengubah status akun.');
       setNotice(`Status akun "${target.username}" berhasil diperbarui.`);
       await fetchUsers();
@@ -145,7 +146,7 @@ export function UsersView({
         onUnauthorized();
         return;
       }
-      const json = (await res.json()) as { ok: boolean; error?: string };
+      const json = await readJsonSafely<{ ok: boolean; error?: string }>(res);
       if (!res.ok || !json.ok) throw new Error(json.error || 'Gagal mengatur ulang password.');
       setNotice(`Password akun "${resetTarget.username}" berhasil diperbarui.`);
       setResetTarget(null);
@@ -168,7 +169,7 @@ export function UsersView({
         onUnauthorized();
         return;
       }
-      const json = (await res.json()) as { ok: boolean; error?: string };
+      const json = await readJsonSafely<{ ok: boolean; error?: string }>(res);
       if (!res.ok || !json.ok) throw new Error(json.error || 'Gagal menghapus pengguna.');
       setNotice(`Akun "${deleteTarget.username}" berhasil dihapus.`);
       setDeleteTarget(null);

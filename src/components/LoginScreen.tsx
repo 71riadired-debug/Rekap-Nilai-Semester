@@ -1,11 +1,14 @@
-import { useState } from 'react';
-import { BookOpen, Eye, EyeOff, AlertCircle, ShieldCheck } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BookOpen, Eye, EyeOff, AlertCircle, ShieldCheck, RefreshCw } from 'lucide-react';
 import type { AuthUser } from '../types/grades';
+import { readJsonSafely } from '../utils/safeFetch';
 
 interface LoginScreenProps {
   initialized: boolean;
   envAdminConfigured: boolean;
   schoolName: string;
+  statusError?: string | null;
+  onRetryStatus?: () => void;
   onAuthenticated: (user: AuthUser, token: string) => void;
 }
 
@@ -13,6 +16,8 @@ export function LoginScreen({
   initialized,
   envAdminConfigured,
   schoolName,
+  statusError,
+  onRetryStatus,
   onAuthenticated,
 }: LoginScreenProps) {
   const [mode, setMode] = useState<'login' | 'setup'>(initialized ? 'login' : 'setup');
@@ -23,6 +28,10 @@ export function LoginScreen({
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMode(!initialized && !envAdminConfigured ? 'setup' : 'login');
+  }, [initialized, envAdminConfigured]);
 
   const effectiveMode = !initialized && !envAdminConfigured ? 'setup' : mode;
 
@@ -54,12 +63,12 @@ export function LoginScreen({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const json = (await res.json()) as {
+      const json = await readJsonSafely<{
         ok: boolean;
         user?: AuthUser;
         token?: string;
         error?: string;
-      };
+      }>(res);
       if (!res.ok || !json.ok || !json.user || !json.token) {
         throw new Error(json.error || 'Gagal memproses login.');
       }
@@ -108,6 +117,25 @@ export function LoginScreen({
                 Gunakan akun <strong>Administrator</strong> atau <strong>Guru</strong> yang telah
                 terdaftar.
               </p>
+            </div>
+          )}
+
+          {statusError && (
+            <div className="p-3 border border-amber-200 bg-amber-50 text-amber-900 rounded-md text-xs space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{statusError}</span>
+              </div>
+              {onRetryStatus && (
+                <button
+                  type="button"
+                  onClick={onRetryStatus}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-amber-900 bg-white border border-amber-300 rounded hover:bg-amber-100 transition-colors"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Muat Ulang Status Server
+                </button>
+              )}
             </div>
           )}
 
