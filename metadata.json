@@ -1,0 +1,6 @@
+{
+  "name": "Rekap Nilai Semester I–VI",
+  "description": "Struktur dan dasbor rekapitulasi nilai siswa semester I hingga VI terintegrasi dengan Google Sheet dan Google Apps Script.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
