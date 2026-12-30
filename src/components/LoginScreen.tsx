@@ -37,6 +37,7 @@ interface LoginScreenProps {
   logoUrl?: string;
   statusError?: string | null;
   onRetryStatus?: () => void;
+  onServerUnavailable?: () => void;
   onEnterPreview?: () => void;
   onAuthenticated: (
     user: AuthUser,
@@ -57,6 +58,7 @@ export function LoginScreen({
   logoUrl,
   statusError,
   onRetryStatus,
+  onServerUnavailable,
   onEnterPreview,
   onAuthenticated,
 }: LoginScreenProps) {
@@ -207,12 +209,20 @@ export function LoginScreen({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
+      if (res.status === 404) {
+        onServerUnavailable?.();
+        setBackend('gas');
+        setError(
+          'Layanan login server (/api) tidak aktif di alamat ini (HTTP 404). Silakan masuk melalui tab Google Apps Script (/exec) atau pilih Masuk Tanpa URL (Pratinjau).'
+        );
+        return;
+      }
       const json = await readJsonSafely<{
         ok: boolean;
         user?: AuthUser;
         token?: string;
         error?: string;
-      }>(res);
+      }>(res, 'api');
       if (!res.ok || !json.ok || !json.user || !json.token) {
         throw new Error(json.error || 'Gagal memproses login.');
       }
@@ -245,20 +255,6 @@ export function LoginScreen({
             <button
               type="button"
               onClick={() => {
-                setBackend('gas');
-                setError(null);
-              }}
-              className={`flex-1 py-1.5 px-2 rounded transition-colors ${
-                backend === 'gas'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-700'
-              }`}
-            >
-              Google Apps Script
-            </button>
-            <button
-              type="button"
-              onClick={() => {
                 setBackend('server');
                 setError(null);
               }}
@@ -269,6 +265,20 @@ export function LoginScreen({
               }`}
             >
               Server Aplikasi
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBackend('gas');
+                setError(null);
+              }}
+              className={`flex-1 py-1.5 px-2 rounded transition-colors ${
+                backend === 'gas'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              Google Apps Script
             </button>
           </div>
 
@@ -297,8 +307,8 @@ export function LoginScreen({
             </div>
           )}
 
-          {backend === 'server' && statusError && (
-            <div className="p-3 border border-amber-200 bg-amber-50 text-amber-900 rounded-md text-xs space-y-2">
+          {backend === 'server' && statusError && !serverApiUnavailable && (
+            <div className="p-3 border border-amber-200 bg-amber-50 text-amber-900 rounded-md text-xs space-y-2.5">
               <div className="flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{statusError}</span>
@@ -308,7 +318,7 @@ export function LoginScreen({
                   <button
                     type="button"
                     onClick={onRetryStatus}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-amber-900 bg-white border border-amber-300 rounded hover:bg-amber-100 transition-colors"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-amber-900 bg-white border border-amber-300 rounded hover:bg-amber-100 transition-colors"
                   >
                     <RefreshCw className="w-3 h-3" />
                     Cek Ulang Server
@@ -320,21 +330,33 @@ export function LoginScreen({
                     setBackend('gas');
                     setError(null);
                   }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-sky-900 bg-white border border-sky-300 rounded hover:bg-sky-50 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-white bg-sky-800 rounded hover:bg-sky-900 transition-colors"
                 >
                   <Link2 className="w-3 h-3" />
                   Gunakan Apps Script
                 </button>
+                {onEnterPreview && (
+                  <button
+                    type="button"
+                    onClick={onEnterPreview}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-800 bg-white border border-slate-300 rounded hover:bg-slate-50 transition-colors"
+                  >
+                    Masuk Tanpa URL (Pratinjau)
+                  </button>
+                )}
               </div>
             </div>
           )}
 
           {backend === 'gas' && serverApiUnavailable && !gasInfo && (
             <div className="p-3.5 border border-sky-200 bg-sky-50 text-sky-900 rounded-md text-xs space-y-2.5">
-              <div className="font-semibold">Mode Koneksi Google Apps Script</div>
+              <div className="font-semibold">Cara Mendapatkan URL Web App (/exec)</div>
               <p className="leading-relaxed text-sky-800">
-                Tempel URL Web App <code className="font-mono">/exec</code> Anda untuk login
-                Admin/Guru langsung ke Google Sheet. Belum punya URL-nya?
+                Buka Google Sheet → <strong>Ekstensi</strong> → <strong>Apps Script</strong> →
+                tempel <strong>Code.gs</strong> → jalankan <code className="font-mono">setupStrukturSheet</code>{' '}
+                → klik <strong>Terapkan</strong> → <strong>Aplikasi Web</strong> (akses:{' '}
+                <strong>Siapa saja</strong>) → salin URL berakhiran{' '}
+                <code className="font-mono">/exec</code>.
               </p>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -343,7 +365,7 @@ export function LoginScreen({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-white bg-sky-800 rounded hover:bg-sky-900 transition-colors"
                 >
                   <Code2 className="w-3.5 h-3.5" />
-                  Salin Kode Code.gs
+                  Ambil Kode Code.gs
                 </button>
                 {onEnterPreview && (
                   <button
@@ -351,7 +373,7 @@ export function LoginScreen({
                     onClick={onEnterPreview}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-sky-900 bg-white border border-sky-300 rounded hover:bg-sky-100 transition-colors"
                   >
-                    Buka Dasbor Pratinjau
+                    Masuk Tanpa URL (Pratinjau)
                   </button>
                 )}
               </div>
@@ -371,6 +393,48 @@ export function LoginScreen({
             </div>
           )}
 
+          {backend === 'server' && serverApiUnavailable ? (
+            <div className="p-4 border border-amber-200 bg-amber-50 rounded-md text-xs text-amber-900 space-y-3">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  {statusError ||
+                    'Layanan login Server Aplikasi (/api) tidak aktif di alamat ini (HTTP 404). Silakan masuk melalui Google Apps Script (/exec) atau buka mode Pratinjau.'}
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBackend('gas');
+                    setError(null);
+                  }}
+                  className="flex-1 py-2 px-3 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors"
+                >
+                  Masuk via Apps Script
+                </button>
+                {onEnterPreview && (
+                  <button
+                    type="button"
+                    onClick={onEnterPreview}
+                    className="flex-1 py-2 px-3 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md hover:bg-slate-100 transition-colors"
+                  >
+                    Masuk Tanpa URL (Pratinjau)
+                  </button>
+                )}
+              </div>
+              {onRetryStatus && (
+                <button
+                  type="button"
+                  onClick={onRetryStatus}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-900 hover:underline"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Cek ulang server aplikasi
+                </button>
+              )}
+            </div>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             {backend === 'gas' && (
               <div className="space-y-2">
@@ -390,6 +454,9 @@ export function LoginScreen({
                     placeholder="https://script.google.com/macros/s/.../exec"
                     className="mt-1 w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-md focus:ring-2 focus:ring-sky-600/20"
                   />
+                  <span className="mt-1 block text-[11px] text-slate-400">
+                    Harus dari hasil Deploy Aplikasi Web (berakhiran <code className="font-mono">/exec</code>), bukan tautan Google Sheet atau <code className="font-mono">/dev</code>.
+                  </span>
                 </label>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <div className="flex items-center gap-3">
@@ -500,6 +567,7 @@ export function LoginScreen({
                   : 'Masuk'}
             </button>
           </form>
+          )}
 
           {/* Role access explanation */}
           <div className="pt-4 border-t border-slate-100 grid grid-cols-2 gap-3 text-[11px] text-slate-500">

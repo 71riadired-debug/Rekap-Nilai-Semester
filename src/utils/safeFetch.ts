@@ -1,11 +1,16 @@
 import type { AuthUser } from '../types/grades';
 
+export type FetchErrorContext = 'api' | 'gas';
+
 /**
  * Helper parsing respons HTTP JSON dengan aman agar error HTML/teks biasa
  * (seperti "The page could not be found" dari proxy/server) tidak memunculkan
  * pesan SyntaxError mentah "Unexpected token ... is not valid JSON".
  */
-export async function readJsonSafely<T>(res: Response): Promise<T> {
+export async function readJsonSafely<T>(
+  res: Response,
+  context: FetchErrorContext = 'api'
+): Promise<T> {
   const rawText = await res.text();
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   const trimmed = rawText.trim();
@@ -14,27 +19,40 @@ export async function readJsonSafely<T>(res: Response): Promise<T> {
     throw new Error(
       res.ok
         ? 'Server mengembalikan respons kosong.'
-        : `Permintaan gagal (HTTP ${res.status}). Silakan coba lagi.`
+        : context === 'gas'
+          ? `Google Apps Script gagal merespons (HTTP ${res.status}). Pastikan deployment Web App /exec aktif.`
+          : `Permintaan gagal (HTTP ${res.status}). Silakan coba lagi.`
     );
   }
 
   try {
     return JSON.parse(trimmed) as T;
   } catch {
-    const looksLikeNotFound =
-      res.status === 404 ||
-      /^the page c/i.test(trimmed) ||
-      /not found/i.test(trimmed);
+    const looksLikeNotFound = res.status === 404 || /^the page c/i.test(trimmed);
 
     if (looksLikeNotFound) {
+      if (context === 'gas') {
+        throw new Error(
+          'URL Web App Google Apps Script (/exec) tidak ditemukan (HTTP 404). Pastikan URL disalin lengkap dari deployment terbaru (Terapkan → Aplikasi Web → akses "Siapa saja").'
+        );
+      }
       throw new Error(
-        'Alamat layanan login tidak ditemukan (HTTP 404). Muat ulang halaman, atau pastikan aplikasi dibuka melalui server aktif / URL Web App (/exec) yang benar.'
+        'Layanan login server (/api) tidak aktif di alamat ini (HTTP 404). Gunakan tab Google Apps Script (/exec) atau klik Masuk Tanpa URL (Pratinjau).'
       );
     }
 
-    if (contentType.includes('text/html') || trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) {
+    if (
+      contentType.includes('text/html') ||
+      trimmed.startsWith('<!DOCTYPE') ||
+      trimmed.startsWith('<html')
+    ) {
+      if (context === 'gas') {
+        throw new Error(
+          `Google Apps Script mengembalikan halaman HTML/login, bukan JSON (HTTP ${res.status}). Pastikan opsi "Yang memiliki akses" pada Deployment Aplikasi Web diatur ke "Siapa saja" (Anyone), lalu buat versi deployment baru.`
+        );
+      }
       throw new Error(
-        `Server mengembalikan halaman HTML, bukan data JSON (HTTP ${res.status}). Periksa status server atau izin akses deployment Web App ("Siapa saja").`
+        `Server mengembalikan halaman HTML, bukan data JSON (HTTP ${res.status}). Jika Anda membuka versi pratinjau tanpa server, gunakan tab Google Apps Script (/exec) atau Masuk Tanpa URL (Pratinjau).`
       );
     }
 
@@ -93,21 +111,43 @@ export async function fetchApi(
 export function validateGasWebAppUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
-    throw new Error('Masukkan URL Web App Google Apps Script (/exec).');
+    throw new Error('Masukkan URL Web App Google Apps Script yang berakhiran /exec.');
   }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error('Format URL tidak valid.');
+    throw new Error('Format URL tidak valid. Pastikan diawali https://script.google.com/macros/s/...');
   }
   if (parsed.protocol !== 'https:') {
     throw new Error('URL Google Apps Script wajib menggunakan https://.');
   }
-  if (parsed.hostname.toLowerCase() !== 'script.google.com') {
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'docs.google.com') {
+    throw new Error(
+      'Itu tautan Google Sheet, bukan URL Web App. Buka Sheet → Ekstensi → Apps Script → Terapkan → Deployment baru → Aplikasi Web, lalu salin URL yang berakhiran /exec.'
+    );
+  }
+  if (host !== 'script.google.com') {
     throw new Error('Gunakan URL resmi dari script.google.com (berakhiran /exec).');
   }
-  return parsed.toString();
+  if (parsed.pathname.includes('/home/projects/') || parsed.pathname.endsWith('/edit')) {
+    throw new Error(
+      'Itu tautan editor Apps Script, bukan URL Web App. Klik Terapkan → Deployment baru → Aplikasi Web → akses "Siapa saja", lalu salin URL /exec.'
+    );
+  }
+  if (parsed.pathname.endsWith('/dev')) {
+    throw new Error(
+      'Gunakan URL deployment /exec (bukan /dev) agar dapat diakses oleh Admin dan Guru.'
+    );
+  }
+  if (!parsed.pathname.includes('/macros/s/') || !parsed.pathname.endsWith('/exec')) {
+    throw new Error(
+      'URL Web App Apps Script harus berbentuk https://script.google.com/macros/s/.../exec.'
+    );
+  }
+  // Bersihkan query/hash seperti ?authuser=0 agar POST redirect Apps Script stabil
+  return `${parsed.origin}${parsed.pathname}`;
 }
 
 /**
@@ -119,13 +159,20 @@ export async function callGasAction<T = Record<string, unknown>>(
   payload: Record<string, unknown>
 ): Promise<T> {
   const url = validateGasWebAppUrl(rawUrl);
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload),
-    redirect: 'follow',
-  });
-  return readJsonSafely<T>(res);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+      redirect: 'follow',
+    });
+  } catch {
+    throw new Error(
+      'Tidak dapat terhubung ke Google Apps Script. Periksa koneksi internet, pastikan URL /exec benar, dan akses Deployment diatur ke "Siapa saja" (Anyone).'
+    );
+  }
+  return readJsonSafely<T>(res, 'gas');
 }
 
 /**

@@ -154,10 +154,11 @@ export default function App() {
     setServerApiUnavailable(false);
     try {
       const { response: res } = await fetchApi('/api/auth/status');
-      if (res.status === 404) {
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.status === 404 || contentType.includes('text/html')) {
         setServerApiUnavailable(true);
         setAuthStatusError(
-          'Alamat layanan login server tidak ditemukan (HTTP 404). Anda dapat masuk langsung menggunakan URL Web App Google Apps Script (/exec).'
+          'Layanan login server (/api) tidak aktif di alamat ini. Gunakan tab Google Apps Script (/exec) atau klik Masuk Tanpa URL (Pratinjau).'
         );
         return;
       }
@@ -166,7 +167,7 @@ export default function App() {
         initialized?: boolean;
         envAdminConfigured?: boolean;
         error?: string;
-      }>(res);
+      }>(res, 'api');
       if (!res.ok || json.ok === false) {
         throw new Error(json.error || 'Gagal memeriksa status akun server.');
       }
@@ -857,6 +858,12 @@ export default function App() {
         logoUrl={config.logoUrl}
         statusError={authStatusError}
         onRetryStatus={checkAuthStatus}
+        onServerUnavailable={() => {
+          setServerApiUnavailable(true);
+          setAuthStatusError(
+            'Layanan login server (/api) tidak aktif di alamat ini. Gunakan tab Google Apps Script (/exec) atau klik Masuk Tanpa URL (Pratinjau).'
+          );
+        }}
         onEnterPreview={serverApiUnavailable ? handleEnterPreview : undefined}
         onAuthenticated={handleAuthenticated}
       />
